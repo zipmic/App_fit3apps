@@ -127,13 +127,18 @@ child of a card with rounded corners is drawn black (the serve dot and divider a
 
 ## 8. Notifications and quick replies
 
-Tags: [code] = read in the decompilation only; nothing here has been run on the watch yet.
+Tags: [code] = read in the decompilation only; [watch] = seen on a watch (the items marked so come from a second watch, 2026-11-22, [issue #3](https://github.com/yksen/fit3-toolkit/issues/3)).
 
 - **Stored replies** live in `/nand/user/notice_reply_data.txt`: up to 31 records of 101 bytes (a 100-byte text and NUL), loaded into a list by `0x2c0ee83c`; `0x2c0ee9d0` adds one, `0x2c0eeb44` writes the file. `0x2c0ec1bc` returns their count, `0x2c0ec194(buf, 1, i)` copies text *i*. [code]
 - **Two builders of the reply page.** The page that the reply icon opens is built by `0x2c1d09d0(screen, index - 1, notice id)` (reached by a tail call from `0x2c1d0f84`, called from `0x2c1d2258` mode 2 and from the icon's handler `0x2c1d1654`; it stores its arguments in `0x201160a0/a4/a8`). The variant below is used only to refresh the page when the phone sends new replies. [code, emu]
 - **The refresh variant** is built by `0x2c1d0b94` (the notice-detail window, event handler `0x2c1d2524`, event `0x42` while the page state `0x200faad0` is 2). It makes one label row per stored reply, with the row index as user data and `0x2c1d0770` as click callback, and a last button with `0x2c1d0974`. With no stored replies it shows a text (ID `0x148`). The page's screen object is at `0x201160a0`, the reply count at `0x2011609c`, the current notice id at `0x201160b8`. [code]
 - **Sending** (`0x2c1d0770`): looks the notice up (`0x2c0ed1f8`, record of about 0x124 + 4 bytes; the 32-bit `seq_id` is at record `+0x124`), copies reply *i*, and calls `0x2c112f58(seq_id, text, len)`. That builds the frame `8a 02 01 <seq_id u32> 0a <len u8> <text>` and queues it with `0x2c10cbcc(7, frame)`. Then it shows a confirmation. If the phone link is down (`0x2c0e6ef4() == 0`) it shows a toast instead (`0x2c1d1448`). [code]
-- **Limits:** the stock buffer holds about 100 characters; the length byte allows 255. Whether the phone app accepts a text that is not one of its own list is **not known**.
+- **Reading the notices from an app:** `0x2c0ed1f8(buf, 1, group, index, &count)`, called as the notice list `0x2c1d18d4` does: `count` (a byte) receives the number of notices in the group, the latest is at index `count - 1`. An `.f3x` walked groups 0 to 63 on every press, empty or unknown ones included, without crashing the watch; the groups in use were small numbers. The record is 0x568 bytes (give it a larger buffer, as `kbd.c` does). [watch]
+- **Fields of the notice record** (dumped by a small `.f3x`): `+0x118` group, `+0x124` `seq_id`, `+0x128` key (a decimal app id as a string), `+0x1b8` title, `+0x25a` text, `+0x47c` app name, `+0x4fe` icon name (`APP_ICON_<id>`), `+0x524` Android package name. With them an app can find the latest notice of a given phone app by its package name and answer it without the user opening it. [watch]
+- **The notices live in RAM:** `/user/notice_history_data.txt` was empty while notices were shown. [watch]
+- **A text that is not a quick reply** sent with `0x2c112f58(seq_id, text, len)` to a notice of our own phone app reached that app: Samsung's phone plugin handed it to the app's `RemoteInput`. [watch]
+- `0x2c0ecfba(buf, 1, type, key, &flag)` looks like the group lookup by the key at `+0x128`. [code]
+- **Limits:** the stock buffer holds about 100 characters; the length byte allows 255. A text that is not one of the phone app's own list was seen arriving once, for our own phone app, whose `RemoteInput` got it from Samsung's plugin (see above); for other apps it is **not known**.
 - **Fonts for typing** do not exist: the language packs carry subsets of Roboto made for the UI strings (`language_pl.res`: lower-case Polish letters are complete only in the 20, 24, 28 and 30 px fonts, no size has all nine capitals), and the watch-face fonts are ASCII only. [measured on the pulled files]
 
 ## 9. Not known

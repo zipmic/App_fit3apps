@@ -1,6 +1,6 @@
 # How to
 
-**Read [legal.md](legal.md) first.** You need a Galaxy Fit3 (SM-R390) on exactly `R390XXU0AZA3` (see [Check your firmware version](#check-your-firmware-version)), charged to 50 % or more; Linux with a Bluetooth adapter, Python 3
+**Read [legal.md](legal.md) first.** You need a Galaxy Fit3 (SM-R390) on exactly `R390XXU0AZA3` (see [Check your firmware version](#check-your-firmware-version)), charged to 50 % or more; Linux with a Bluetooth adapter (or Windows: see [On Windows](#on-windows)), Python 3
 (numpy, Pillow) and `arm-none-eabi-gcc`; and **the stock package** `stock-aza3.bin` (SHA-256 `25e692badec82afe111c517c19c5dbdb1d28c8558c2b027143c43f5c8d05998a`, e.g. from the fit3-flasher project).
 Keep a copy of it: flashing it is the way back.
 
@@ -91,12 +91,28 @@ installed keep working. Flashing the genuine `stock-aza3.bin` also removes the p
 
 On a watch that has only ever run Samsung's firmware, the serial service every tool here talks to is reachable only on the **setup screen shown after a factory reset**. So the first package must be flashed from
 there (everything on the watch is erased; pair it with the phone again afterwards). Later flashes need no reset as long as the package carries the Bluetooth patches. This comes from the notes of the author of
-the first patches (Musicalista); **we have not tried it ourselves**, because our watch was patched before this project began. If you do, please report what you saw.
+the first patches (Musicalista). Our own watch was patched before this project began; **a second watch confirmed it** from Windows (2026-11-22, [issue #3](https://github.com/yksen/fit3-toolkit/issues/3)):
+on the setup screen, reads worked without pairing but the upload needed the watch paired with the PC ([On Windows](#on-windows)); the package installed and the watch came back to the setup screen.
 
 ## 6. Going back, and what can go wrong
 
 Flash `stock-aza3.bin` the same way. A watch that does not boot cannot be flashed over Bluetooth, so never flash a package that did not pass `validate_fwd.py` (the build runs it) and never touch code that runs
 at boot: nothing of ours does. A mistake in our code shows only when the entry is opened; the watch still boots and can be flashed again.
+
+## On Windows
+
+Seen on a second watch (2026-11-22, Windows 11 Home, Intel Wireless Bluetooth, [issue #3](https://github.com/yksen/fit3-toolkit/issues/3)); the rest of this page was written for Linux.
+
+- **Python:** the native Windows Python (3.11 there) has `socket.AF_BLUETOOTH` and `BTPROTO_RFCOMM`, so every tool runs without WSL. `arm-none-eabi-gcc` 14.2.1 built the apps (with `-Werror`).
+  Set the address with `$env:F3_ADDR = "AA:BB:CC:DD:EE:FF"` in PowerShell, or `set F3_ADDR=AA:BB:CC:DD:EE:FF` in cmd.
+- **Pair the watch with Windows before an upload** (Settings > Bluetooth & devices > Add device; on the setup screen the watch shows up as "Galaxy Fit3 (xxxx)"). Without pairing, reads and small
+  commands work, but an upload stops at the first block: `300`, then `330` for the `33bin,...` command, then no `310` for the first 39,604-byte block (30 s timeout); sending the block in smaller pieces
+  did not help. Once paired, the same `f3_flash.py` ran unchanged (58 to 70 kB/s). Whether Linux needs the pairing on the setup screen is not known.
+- **Restart the watch before a flash, and after any interrupted session.** After a session that died during an upload, the next writes time out after `330` until the watch is restarted; reads keep
+  working. Seen three times: two `--start-update` runs that stopped at 76 % and 66 % (the blocks getting slower), and later an `f3x_install.py` install.
+- **Turn the phone's Bluetooth off** (or at least Galaxy Wearable) while the PC talks to a patched watch: otherwise the connection fails with `WinError 10060`.
+- **Pair the PC again after setting the watch up with the phone:** the watch forgets the PC then, and `f3x_install.py` needs the pairing again.
+- **Git Bash** rewrites arguments that look like paths: `/nand/...` becomes `C:/Program Files/Git/nand/...`, which `f3_pull.py` refuses. Prefix the command with `MSYS_NO_PATHCONV=1`, or use PowerShell.
 
 ## Pull fonts and images from your watch (read-only, optional)
 

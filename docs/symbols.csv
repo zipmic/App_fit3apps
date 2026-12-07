@@ -530,7 +530,8 @@ address,name,kind,confidence,evidence
 0x2c1d0770,reply_row_click,func,verified,"click of a stored reply: looks up the notice, copies reply i, 0x2c112f58(seq_id,text,len), shows a confirmation"
 0x2c1d0974,reply_extra_click,func,likely,"click of the image button at the end of the page; log 'reply toast'"
 0x2c112f58,send_reply_frame,func,verified,"(seq_id,text,len): frame 8a 02 01 <seq_id> 0a <len> <text>, queued with 0x2c10cbcc(7,frame)"
-0x2c0ed1f8,notice_lookup,func,likely,"(buf,1,id_a,id_b,&flag) fills a 0x568-byte notice record; seq_id at +0x124; ids at 0x201160a8/0x201160a4"
+0x2c0ed1f8,notice_lookup,func,likely,"(buf,1,id_a,id_b,&flag) fills a 0x568-byte notice record; seq_id at +0x124; ids at 0x201160a8/0x201160a4; called as (buf,1,group,index,&count) it gives the notices of a group, count = their number (seen on a watch, issue #3)"
+0x2c0ecfba,notice_group_by_key,func,hypothesis,"(buf,1,type,key,&flag): looks like the lookup of a notice group by the key at record +0x128 (read in the code only)"
 0x2c0ec1bc,reply_count,func,verified,returns the number of stored quick replies
 0x2c0ec194,reply_text,func,verified,"(buf,1,index): copies stored reply index (text from buf+1, 101-byte records)"
 0x2c0e6ef4,phone_linked,func,likely,0 when the phone link is down (the stock reply row shows a toast then)
