@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.png" alt="fit3-toolkit: native apps, an app hub and tools for the Samsung Galaxy Fit3" width="900">
+  <img src="docs/images/banner.png" alt="fit3-toolkit: an Android app that puts native apps and an app hub on the Samsung Galaxy Fit3" width="900">
 </p>
 
 <p align="center">
@@ -12,7 +12,7 @@
 > [!WARNING]
 > **Unofficial and experimental. Not affiliated with Samsung.** Flashing firmware can leave a watch unusable. Read [docs/legal.md](docs/legal.md) first and keep the stock firmware at hand.
 
-The Galaxy Fit3 has no SDK and no way to install apps. **fit3-toolkit puts your own native apps on it, and patches what the stock firmware does.** You build a firmware package from *your own* stock firmware and flash it over Bluetooth, **from an Android phone** (the app walks you through it) or from a PC. Nothing of Samsung's is in this repository or in the app. The apps look and behave like stock ones: the firmware's own LVGL widgets and fonts, the stock slide animations, the side key, the back gesture.
+The Galaxy Fit3 has no SDK and no way to install apps. **fit3-toolkit puts your own native apps on it, and patches what the stock firmware does.** **The Android app is the way in:** it walks you through building a firmware package on the phone from *your own* stock firmware, flashes it over Bluetooth and then installs your apps. A command line does the same from a PC, for advanced users and for development ([below](#command-line-for-advanced-users-and-development)). Nothing of Samsung's is in this repository or in the app. The apps look and behave like stock ones: the firmware's own LVGL widgets and fonts, the stock slide animations, the side key, the back gesture.
 
 <table width="100%">
   <tr>
@@ -31,22 +31,23 @@ The Galaxy Fit3 has no SDK and no way to install apps. **fit3-toolkit puts your 
 
 ## Features
 
+- **The Android app**: a setup wizard, an app manager and a debug tab, in English and Polish (it follows the phone's language). It builds the package on the phone, uploads it, and then installs and removes apps. [Quick start](#quick-start-the-android-app)
 - **Application Hub**: one entry of the stock app list becomes a native-style list of your apps. Open one and it slides in like a stock app; swipe back to leave.
-- **Install apps without flashing**: `.f3x` files go to the watch over Bluetooth in about a second. A long press on an app's row opens a sheet: move it up or down in the list, or remove it.
+- **Install apps without flashing**: from the app's Apps tab (one tap for the examples, or any `.f3x` file); the files go to the watch over Bluetooth in about a second. A long press on an app's row opens a sheet: move it up or down in the list, or remove it.
 - **Reply keyboard** (a firmware patch, not an app): a *Write reply* row on the page of quick replies of a notification opens a keyboard, QWERTY or T9 multi-tap, with the letters of your language; the text goes to the phone as the reply. Layouts for 24 Latin-script languages, chosen at build time and followed from the watch's system language. [docs/replies.md](docs/replies.md)
 - **Demo apps** you can use or copy: *Tennis Score*, *Counter*, *Dice*, *Mars Production*. Each can be built into the firmware or installed later.
-- **Tools**: build and validate firmware packages, flash them, install apps, an emulator that runs the real firmware's functions on your PC, decoders for the watch's fonts and images.
+- **Developer tools** (command line): build and validate firmware packages, flash them, install apps from a PC, an emulator that runs the real firmware's functions on your PC, decoders for the watch's fonts and images.
 
 Tested on one SM-R390 with firmware **R390XXU0AZA3** only; the build refuses anything else. **Your watch must be on exactly this version** (check: band Settings > About band > Software information, or Galaxy Wearable > Band settings > About band > Software information; details in [docs/howto.md](docs/howto.md#check-your-firmware-version)). What was actually seen on a watch: [docs/status.md](docs/status.md).
 
-## Quick start: from an Android phone
+## Quick start: the Android app
 
-The Android app is the main way to install this. It makes the package on the phone from *your* stock package and our loader, uploads it over Bluetooth and then installs apps.
+The Android app is the main way to use this. It makes the package on the phone from *your* stock package and our loader, uploads it over Bluetooth and then installs apps.
 
 1. **Install the app.** There is no release yet: build it with `cd android && ./gradlew assembleDebug` (JDK 21, the Android SDK, `arm-none-eabi-gcc`, numpy, Pillow; [docs/howto.md](docs/howto.md#on-android)) and install `android/app/build/outputs/apk/debug/app-debug.apk`.
 2. **Setup tab (the wizard):** *Prepare* (check that the watch is on exactly **R390XXU0AZA3**, give the app your copy of `stock-aza3.bin`) → *Factory reset* the watch (it erases it; the upload needs the setup screen) → *Connect* (pair the watch, test) → *Options* (reply keyboard languages, Bluetooth patches) → *Build* → *Install*.
 3. **Apps tab:** install the example apps with one tap, or any `.f3x` file; remove them again.
-4. **Debug tab:** the address by hand, a ready package from the PC, pulling files, the log.
+4. **Debug tab:** the address by hand, a ready package from the PC, pulling files, the log. The button at the top right shows the watch you chose and opens the list of paired devices from any tab.
 
 The app carries only our code: the loader, the icon and the example apps. **The stock package is Samsung's and is never in the app**: you choose your own copy, or tap *Download* for a copy from a third party's repository after a warning ([docs/legal.md](docs/legal.md)).
 
@@ -54,9 +55,9 @@ The app carries only our code: the loader, the icon and the example apps. **The 
 > On a watch that has only ever run Samsung's firmware, the first flash needs a **factory reset**. The default package also carries two Bluetooth patches that let *anyone in range* connect to the watch
 > without pairing; the wizard can build the final package without them (installed apps keep working, but you cannot add more without a reset). Both are explained in [docs/howto.md](docs/howto.md).
 
-## For advanced users and agents: the command line
+## Command line: for advanced users and development
 
-Everything the app does is also a command. You need the stock package for R390XXU0AZA3 (keep a copy), `arm-none-eabi-gcc`, Python 3 with numpy and Pillow, and a watch charged to 50 % or more. Flashing and installing apps from a PC also need a Bluetooth
+You do not need this if you use the app; it runs the same Python. The command line is for working from a PC, for scripts and agents, and for writing your own apps. Everything the app does is also a command. You need the stock package for R390XXU0AZA3 (keep a copy), `arm-none-eabi-gcc`, Python 3 with numpy and Pillow, and a watch charged to 50 % or more. Flashing and installing apps from a PC also need a Bluetooth
 adapter: the link uses Python's RFCOMM sockets and was **tried on Linux only** (building, the emulator and the tests need no Bluetooth and no watch). Full steps: [docs/howto.md](docs/howto.md).
 
 **1. Build and flash the hub**
@@ -90,7 +91,7 @@ cp src/watch/apps/counter.c src/watch/apps/myapp.c       # edit, then build it a
 ## Repository layout
 
 ```text
-android/                  the Android app (Kotlin + the same Python through Chaquopy): wizard, apps, debug
+android/                  the Android app (Kotlin + the same Python through Chaquopy): wizard, apps, debug; the icon generator
 src/
 ├── build_firmware.py     one command: your stock package -> a package with the hub or an app
 ├── watch/                the code that runs on the watch

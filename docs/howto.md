@@ -13,6 +13,27 @@ The build and the flasher work only with **exactly `R390XXU0AZA3`**. The version
 
 If the version differs, do not flash: other versions are not supported (see [status.md](status.md)).
 
+## On Android
+
+`android/` is the app: Kotlin for the screens and the Bluetooth socket, and **the same Python** as the command line (`f3_link`, `f3_flash`, `f3x_install`, `f3_pull`, `build_package`, run by Chaquopy; nothing is copied, the build gathers the files from `src/`).
+Gradle also compiles our loader in two forms (without the reply keyboard, and with every layout; the phone chooses the layouts by rewriting the table `KB_ORDER` in the package it builds), draws the icon and builds the example apps, with `android/tools/make_variants.py`, and puts them in the apk: about 50 kB in all. Nothing of Samsung's is in the apk.
+
+- **Build:** JDK 21, the Android SDK (platform 35), a Python 3.8-3.13 on the PATH (`python3.12`, or `-PbuildPython=/path/to/python`), and for the loaders `arm-none-eabi-gcc`, numpy, Pillow and a Roboto TTF (`-PskipVariants` leaves them out: then the app can only upload a ready package in Debug).
+  `cd android && ./gradlew assembleDebug`; the apk (about 45 MB, mostly the Python runtime for two CPU types) is not committed.
+- **The wizard (Setup tab):**
+  1. *Prepare:* check the watch's version (above), charge it; choose your copy of `stock-aza3.bin` (or *Download*, from a third party's repository, after a warning). The app shows its size, its SHA-256 and whether the structure, every checksum and the version are right.
+  2. *Factory reset* the watch ([section 5](#5-the-very-first-flash-expect-a-factory-reset)): everything on it is erased.
+  3. *Connect:* pair the watch in Android's Bluetooth settings (not in Galaxy Wearable), pick it in the list, *Test the connection* (reads only). The address stays on the phone.
+  4. *Options:* the reply keyboard and any set of its languages (the first one picked is the fallback), the Bluetooth patches (on by default: without them nothing can be installed from a phone or PC).
+  5. *Build:* the phone patches your stock package with our loader (a few seconds) and validates the result in process.
+  6. *Install:* uploads, optionally reads everything back and compares it (a switch, on by default), then starts the update. It asks twice (the second time you type `FLASH`) and runs in a foreground service. Do not touch the watch for several minutes.
+  7. *Done:* the hub is in the app list; the *Apps* tab installs apps. You can build the package again without the Bluetooth patches ([section 4](#4-the-bluetooth-patches-and-closing-the-door-when-you-are-done)).
+- **A byte-level detail:** the package built on the phone is identical to the PC's except in the four English language files, whose zlib streams differ (the phone's zlib compresses differently); their content is identical and the result passes `validate_fwd`. The watch accepted such a package (status.md).
+
+## The command-line route
+
+The rest of this page is the same procedure from a PC (the app runs this same Python), for advanced users and for development: build a package, flash it, install apps, and what can go wrong on the way.
+
 ## 1. Build a package
 
 ```
@@ -113,23 +134,6 @@ Seen on a second watch (2026-11-22, Windows 11 Home, Intel Wireless Bluetooth, [
 - **Turn the phone's Bluetooth off** (or at least Galaxy Wearable) while the PC talks to a patched watch: otherwise the connection fails with `WinError 10060`.
 - **Pair the PC again after setting the watch up with the phone:** the watch forgets the PC then, and `f3x_install.py` needs the pairing again.
 - **Git Bash** rewrites arguments that look like paths: `/nand/...` becomes `C:/Program Files/Git/nand/...`, which `f3_pull.py` refuses. Prefix the command with `MSYS_NO_PATHCONV=1`, or use PowerShell.
-
-## On Android
-
-`android/` is the app: Kotlin for the screens and the Bluetooth socket, and **the same Python** as the command line (`f3_link`, `f3_flash`, `f3x_install`, `f3_pull`, `build_package`, run by Chaquopy; nothing is copied, the build gathers the files from `src/`).
-Gradle also compiles our loader in two forms (without the reply keyboard, and with every layout; the phone chooses the layouts by rewriting the table `KB_ORDER` in the package it builds), draws the icon and builds the example apps, with `android/tools/make_variants.py`, and puts them in the apk: about 50 kB in all. Nothing of Samsung's is in the apk.
-
-- **Build:** JDK 21, the Android SDK (platform 35), a Python 3.8-3.13 on the PATH (`python3.12`, or `-PbuildPython=/path/to/python`), and for the loaders `arm-none-eabi-gcc`, numpy, Pillow and a Roboto TTF (`-PskipVariants` leaves them out: then the app can only upload a ready package in Debug).
-  `cd android && ./gradlew assembleDebug`; the apk (about 45 MB, mostly the Python runtime for two CPU types) is not committed.
-- **The wizard (Setup tab):**
-  1. *Prepare:* check the watch's version (above), charge it; choose your copy of `stock-aza3.bin` (or *Download*, from a third party's repository, after a warning). The app shows its size, its SHA-256 and whether the structure, every checksum and the version are right.
-  2. *Factory reset* the watch ([section 5](#5-the-very-first-flash-expect-a-factory-reset)): everything on it is erased.
-  3. *Connect:* pair the watch in Android's Bluetooth settings (not in Galaxy Wearable), pick it in the list, *Test the connection* (reads only). The address stays on the phone.
-  4. *Options:* the reply keyboard and any set of its languages (the first one picked is the fallback), the Bluetooth patches (on by default: without them nothing can be installed from a phone or PC).
-  5. *Build:* the phone patches your stock package with our loader (a few seconds) and validates the result in process.
-  6. *Install:* uploads, optionally reads everything back and compares it (a switch, on by default), then starts the update. It asks twice (the second time you type `FLASH`) and runs in a foreground service. Do not touch the watch for several minutes.
-  7. *Done:* the hub is in the app list; the *Apps* tab installs apps. You can build the package again without the Bluetooth patches ([section 4](#4-the-bluetooth-patches-and-closing-the-door-when-you-are-done)).
-- **A byte-level detail:** the package built on the phone is identical to the PC's except in the four English language files, whose zlib streams differ (the phone's zlib compresses differently); their content is identical and the result passes `validate_fwd`. The watch accepted such a package (status.md).
 
 ## Pull fonts and images from your watch (read-only, optional)
 
