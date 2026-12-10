@@ -18,6 +18,7 @@ If the version differs, do not flash: other versions are not supported (see [sta
 `android/` is the app: Kotlin for the screens and the Bluetooth socket, and **the same Python** as the command line (`f3_link`, `f3_flash`, `f3x_install`, `f3_pull`, `build_package`, run by Chaquopy; nothing is copied, the build gathers the files from `src/`).
 Gradle also compiles our loader in two forms (without the reply keyboard, and with every layout; the phone chooses the layouts by rewriting the table `KB_ORDER` in the package it builds), draws the icon and builds the example apps, with `android/tools/make_variants.py`, and puts them in the apk: about 50 kB in all. Nothing of Samsung's is in the apk.
 
+- **Ready APK:** signed builds are attached to the [Releases](https://github.com/yksen/fit3-toolkit/releases) (SHA-256 in the notes); CI (`.github/workflows/android.yml`) also keeps a 14-day artifact for each push to master.
 - **Build:** JDK 21, the Android SDK (platform 35), a Python 3.8-3.13 on the PATH (`python3.12`, or `-PbuildPython=/path/to/python`), and for the loaders `arm-none-eabi-gcc`, numpy, Pillow and a Roboto TTF (`-PskipVariants` leaves them out: then the app can only upload a ready package in Debug).
   `cd android && ./gradlew assembleDebug`; the apk (about 45 MB, mostly the Python runtime for two CPU types) is not committed.
 - **The wizard (Setup tab):**

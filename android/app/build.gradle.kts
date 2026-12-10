@@ -37,14 +37,30 @@ android {
         applicationId = "dev.fit3.toolkit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        // CI sets these: a rising versionCode (the run number) is what lets a phone accept an update; the name comes from the tag vX.Y.Z.
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionName = System.getenv("F3_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.1"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    buildTypes { release { isMinifyEnabled = false } }
+    // Release signing: only when the keystore is given (CI secrets or a local env); without it assembleRelease yields an unsigned APK and the build still passes.
+    val keystorePath = System.getenv("F3_KEYSTORE")?.takeIf { it.isNotBlank() && file(it).exists() }
+    if (keystorePath != null) {
+        signingConfigs.create("release") {
+            storeFile = file(keystorePath)
+            storePassword = System.getenv("F3_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("F3_KEY_ALIAS")
+            keyPassword = System.getenv("F3_KEY_PASSWORD")
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            if (keystorePath != null) signingConfig = signingConfigs.getByName("release")
+        }
+    }
 }
 
 chaquopy {
