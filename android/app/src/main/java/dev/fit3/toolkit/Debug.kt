@@ -50,6 +50,8 @@ private fun Firmware(addr: String, ok: Boolean, busy: Boolean) {
     }
     Text("A ready package from your PC. It must pass every check (CRCs, stock updater, version R390XXU0AZA3) before anything is sent.", style = MaterialTheme.typography.bodyMedium)
     SecondaryButton({ pick.launch(arrayOf("*/*")) }, enabled = !busy) { Text("Choose a package (.bin)") }
+    val built by Ops.built.collectAsState()
+    if (built != null) SecondaryButton({ val f = Ops.packageFile(ctx); try { info = true to Ops.checkPackage(ctx, f.path); path = f.path } catch (e: Exception) { info = false to (e.message ?: "refused"); path = null } }, enabled = !busy) { Text("Use the package built in Setup") }
     info?.let { (good, text) -> if (good) Notice(Tone.Good, "Checks passed") { Text(text, style = MaterialTheme.typography.labelSmall) } else Notice(Tone.Warn, "Refused, nothing will be sent") { Text(text, style = MaterialTheme.typography.bodySmall) } }
     val p = path
     if (p != null) {

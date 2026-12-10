@@ -129,7 +129,7 @@ Gradle also compiles our loader in two forms (without the reply keyboard, and wi
   5. *Build:* the phone patches your stock package with our loader (a few seconds) and validates the result in process.
   6. *Install:* uploads, optionally reads everything back and compares it (a switch, on by default), then starts the update. It asks twice (the second time you type `FLASH`) and runs in a foreground service. Do not touch the watch for several minutes.
   7. *Done:* the hub is in the app list; the *Apps* tab installs apps. You can build the package again without the Bluetooth patches ([section 4](#4-the-bluetooth-patches-and-closing-the-door-when-you-are-done)).
-- **A byte-level detail:** the package built on the phone is identical to the PC's except in the four English language files, whose zlib streams differ (the phone's zlib compresses differently); their content is identical and the result passes `validate_fwd`. Whether the watch cares about the stream is not tested.
+- **A byte-level detail:** the package built on the phone is identical to the PC's except in the four English language files, whose zlib streams differ (the phone's zlib compresses differently); their content is identical and the result passes `validate_fwd`. The watch accepted such a package (status.md).
 
 ## Pull fonts and images from your watch (read-only, optional)
 
