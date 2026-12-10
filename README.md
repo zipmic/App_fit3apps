@@ -44,6 +44,10 @@ Tested on one SM-R390 with firmware **R390XXU0AZA3** only; the build refuses any
 
 The Android app is the main way to use this. It makes the package on the phone from *your* stock package and our loader, uploads it over Bluetooth and then installs apps.
 
+<p align="center">
+  <img src="docs/images/app-collage.png" alt="The app: the setup wizard (Prepare, Connect, Options, Build) and the Apps tab (what is on the watch, example apps)" width="640">
+</p>
+
 1. **Install the app.** Download the signed APK from the [Releases](https://github.com/yksen/fit3-toolkit/releases) page (check its SHA-256 in the notes), or build it with `cd android && ./gradlew assembleDebug` (JDK 21, the Android SDK, `arm-none-eabi-gcc`, numpy, Pillow; [docs/howto.md](docs/howto.md#on-android)) and install `android/app/build/outputs/apk/debug/app-debug.apk`.
 2. **Setup tab (the wizard):** *Prepare* (check that the watch is on exactly **R390XXU0AZA3**, give the app your copy of `stock-aza3.bin`) → *Factory reset* the watch (it erases it; the upload needs the setup screen) → *Connect* (pair the watch, test) → *Options* (reply keyboard languages, Bluetooth patches) → *Build* → *Install*.
 3. **Apps tab:** install the example apps with one tap, or any `.f3x` file; remove them again.
