@@ -27,7 +27,7 @@ val makeVariants = tasks.register<Exec>("makeVariants") {
 }
 if (!providers.gradleProperty("skipVariants").isPresent) {
     android.sourceSets.getByName("main").assets.srcDir(variantsDir)
-    tasks.configureEach { if (name.startsWith("merge") && name.endsWith("Assets")) dependsOn(makeVariants) }
+    tasks.configureEach { if ((name.startsWith("merge") && name.endsWith("Assets")) || name.contains("lint", ignoreCase = true)) dependsOn(makeVariants) }
 }
 
 android {
