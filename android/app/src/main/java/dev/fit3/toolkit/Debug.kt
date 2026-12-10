@@ -3,94 +3,104 @@ package dev.fit3.toolkit
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.BatteryManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import java.io.File
 
-private val ADDR_RE = Regex("([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
-private fun phoneBattery(ctx: Context) = (ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-private val muted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
-
 /** Tools for working on the toolkit itself. Folded away, one tap each. */
 @Composable
 fun Debug(addr: String, setAddr: (String) -> Unit, ok: Boolean, busy: Boolean) {
-    Section("Connection", expanded = true) { Connection(addr, setAddr) }
-    Section("Firmware package") { Firmware(addr, ok, busy) }
-    Section("Pull a file") { Pull(addr, ok, busy) }
-    Section("Log", expanded = true) { LogView() }
+    Section(stringResource(R.string.dbg_connection), expanded = true) { Connection(addr, setAddr) }
+    Section(stringResource(R.string.dbg_firmware)) { Firmware(addr, ok, busy) }
+    Section(stringResource(R.string.dbg_pull)) { Pull(addr, ok, busy) }
+    Section(stringResource(R.string.dbg_log), expanded = true) { LogView() }
 }
 
 @Composable
 private fun Connection(addr: String, set: (String) -> Unit) {
     DevicePicker(addr, set)
-    OutlinedTextField(addr, set, label = { Text("Address") }, placeholder = { Text("AA:BB:CC:DD:EE:FF") }, singleLine = true, modifier = Modifier.fillMaxWidth(), isError = addr.isNotEmpty() && !ADDR_RE.matches(addr),
-        supportingText = { Text("After the Bluetooth patches the watch is not visible in scans, so it can be typed in.") })
-    Text("Close Samsung's Galaxy Wearable first: the watch accepts one client at a time.", style = MaterialTheme.typography.bodySmall, color = muted)
+    OutlinedTextField(addr, set, label = { Text(stringResource(R.string.dbg_address)) }, placeholder = { Text("AA:BB:CC:DD:EE:FF") }, singleLine = true, modifier = Modifier.fillMaxWidth(), isError = addr.isNotEmpty() && !ADDR_RE.matches(addr),
+        supportingText = { Text(stringResource(R.string.dbg_address_hint)) })
+    Text(stringResource(R.string.dbg_one_client), style = MaterialTheme.typography.bodySmall, color = muted)
 }
 
 @Composable
 private fun Firmware(addr: String, ok: Boolean, busy: Boolean) {
     val ctx = LocalContext.current
-    var path by remember { mutableStateOf<String?>(null) }; var info by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-    var step by remember { mutableIntStateOf(0) }; var typed by remember { mutableStateOf("") }
+    var path by rememberSaveable { mutableStateOf<String?>(null) }; var info by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var step by rememberSaveable { mutableIntStateOf(0) }
+    val refused = stringResource(R.string.dbg_refused_default)
+    fun check(f: File) { try { info = true to Ops.checkPackage(ctx, f.path); path = f.path } catch (e: Exception) { info = false to (e.message ?: refused); path = null } }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
         val f = File(ctx.cacheDir, "package.bin"); ctx.contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
-        try { info = true to Ops.checkPackage(ctx, f.path); path = f.path } catch (e: Exception) { info = false to (e.message ?: "refused"); path = null }
+        check(f)
     }
-    Text("A ready package from your PC. It must pass every check (CRCs, stock updater, version R390XXU0AZA3) before anything is sent.", style = MaterialTheme.typography.bodyMedium)
-    SecondaryButton({ pick.launch(arrayOf("*/*")) }, enabled = !busy) { Text("Choose a package (.bin)") }
+    Text(stringResource(R.string.dbg_fw_body), style = MaterialTheme.typography.bodyMedium)
+    SecondaryButton({ pick.launch(arrayOf("*/*")) }, enabled = !busy) { Text(stringResource(R.string.dbg_fw_choose)) }
     val built by Ops.built.collectAsState()
-    if (built != null) SecondaryButton({ val f = Ops.packageFile(ctx); try { info = true to Ops.checkPackage(ctx, f.path); path = f.path } catch (e: Exception) { info = false to (e.message ?: "refused"); path = null } }, enabled = !busy) { Text("Use the package built in Setup") }
-    info?.let { (good, text) -> if (good) Notice(Tone.Good, "Checks passed") { Text(text, style = MaterialTheme.typography.labelSmall) } else Notice(Tone.Warn, "Refused, nothing will be sent") { Text(text, style = MaterialTheme.typography.bodySmall) } }
+    if (built != null) SecondaryButton({ check(Ops.packageFile(ctx)) }, enabled = !busy) { Text(stringResource(R.string.dbg_fw_use_built)) }
+    info?.let { (good, text) -> if (good) Notice(Tone.Good, stringResource(R.string.dbg_fw_passed)) { Text(text, style = MaterialTheme.typography.labelSmall) } else Notice(Tone.Warn, stringResource(R.string.dbg_fw_refused)) { Text(text, style = MaterialTheme.typography.bodySmall) } }
     val p = path
     if (p != null) {
-        PrimaryButton({ OpService.run(ctx) { Ops.flash(ctx, addr, p, true, false) } }, enabled = ok && !busy) { Text("Upload and compare") }
-        Text("Installs nothing.", style = MaterialTheme.typography.bodySmall, color = muted)
-        DangerButton({ step = 1 }, enabled = ok && !busy) { Text("Start the update…") }
+        TonalButton({ OpService.run(ctx) { Ops.flash(ctx, addr, p, true, false) } }, enabled = ok && !busy) { Text(stringResource(R.string.dbg_fw_upload)) }
+        Text(stringResource(R.string.dbg_fw_installs_nothing), style = MaterialTheme.typography.bodySmall, color = muted)
+        DangerButton({ step = 1 }, enabled = ok && !busy) { Text(stringResource(R.string.dbg_fw_start)) }
+        if (!ok) Why(R.string.gate_watch)
     }
-    Text("An interrupted upload installs nothing; run it again. If the watch then refuses writes, restart it.", style = MaterialTheme.typography.bodySmall, color = muted)
-    if (step == 1) AlertDialog({ step = 0 }, title = { Text("Start the update?") },
-        text = { Text("The watch must be at 50 % or more (the phone is at ${phoneBattery(ctx)} %). The package is uploaded and compared first. The update takes several minutes and cannot be cancelled.") },
-        confirmButton = { TextButton({ step = 2; typed = "" }) { Text("Continue") } }, dismissButton = { TextButton({ step = 0 }) { Text("Cancel") } })
-    if (step == 2) AlertDialog({ step = 0 }, title = { Text("Type FLASH to confirm") }, text = { OutlinedTextField(typed, { typed = it }, singleLine = true) },
-        confirmButton = { TextButton({ step = 0; OpService.run(ctx) { Ops.flash(ctx, addr, p!!, true, true) } }, enabled = typed.trim() == "FLASH" && phoneBattery(ctx) >= 30) { Text("Flash") } },
-        dismissButton = { TextButton({ step = 0 }) { Text("Cancel") } })
+    Text(stringResource(R.string.dbg_fw_interrupted), style = MaterialTheme.typography.bodySmall, color = muted)
+    FlashConfirm(step, { step = it }, compareFirst = true) { OpService.run(ctx) { Ops.flash(ctx, addr, p!!, true, true) } }
 }
 
 private val PULL_OK = Regex("/nand/system/(font|image)/[^/]+")
 
 @Composable
 private fun Pull(addr: String, ok: Boolean, busy: Boolean) {
-    val ctx = LocalContext.current; var path by remember { mutableStateOf("") }; val valid = PULL_OK.matches(path.trim())
-    Text("Copies a font or image file from the watch to this phone (read only). The files are Samsung's: keep them to yourself.", style = MaterialTheme.typography.bodyMedium)
-    OutlinedTextField(path, { path = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text("File on the watch") }, placeholder = { Text("/nand/system/image/…") },
-        isError = path.isNotBlank() && !valid, supportingText = { Text(if (path.isNotBlank() && !valid) "A file, not a folder, under /nand/system/font/ or /nand/system/image/" else "Under /nand/system/font/ or /nand/system/image/") })
+    val ctx = LocalContext.current; var path by rememberSaveable { mutableStateOf("") }; val valid = PULL_OK.matches(path.trim())
+    Text(stringResource(R.string.dbg_pull_body), style = MaterialTheme.typography.bodyMedium)
+    OutlinedTextField(path, { path = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.dbg_pull_file)) }, placeholder = { Text("/nand/system/image/…") },
+        isError = path.isNotBlank() && !valid, supportingText = { Text(stringResource(if (path.isNotBlank() && !valid) R.string.dbg_pull_invalid else R.string.dbg_pull_hint)) })
+    Text(stringResource(R.string.dbg_pull_examples), style = MaterialTheme.typography.labelLarge, color = muted)
     listOf("/nand/system/image/app_worldclock.res", "/nand/system/font/FONT_ROBOTO_22_GBK_en.bin").forEach { p -> TextButton({ path = p }, Modifier.heightIn(min = 48.dp)) { Text(p.substringAfterLast('/')) } }
-    PrimaryButton({ OpService.run(ctx) { Ops.pull(ctx, addr, listOf(path.trim())) } }, enabled = ok && valid && !busy) { Text("Pull") }
-    Text("Saved in ${ctx.getExternalFilesDir("pulled")}", style = MaterialTheme.typography.bodySmall, color = muted)
+    PrimaryButton({ OpService.run(ctx) { Ops.pull(ctx, addr, listOf(path.trim())) } }, enabled = ok && valid && !busy) { Text(stringResource(R.string.dbg_pull_go)) }
+    if (!ok) Why(R.string.gate_watch) else if (!valid) Why(R.string.dbg_pull_need)
+    SelectionContainer { Text(stringResource(R.string.dbg_pull_saved, ctx.getExternalFilesDir("pulled").toString()), style = MaterialTheme.typography.bodySmall, color = muted) }
 }
+
+/** the newest lines only: thousands of lines as one Text made the whole tab heavy; "Share" still sends every line */
+private const val SHOWN = 200
 
 @Composable
 private fun LogView() {
     val ctx = LocalContext.current; val lines by Ops.log.collectAsState()
+    val shareTitle = stringResource(R.string.dbg_log_share)
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        SecondaryButton({ ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, lines.joinToString("\n")), "Share log")) }, Modifier.weight(1f), enabled = lines.isNotEmpty()) { Text("Share") }
-        SecondaryButton({ Ops.log.value = emptyList() }, Modifier.weight(1f), enabled = lines.isNotEmpty()) { Text("Clear") }
+        SecondaryButton({ ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, lines.joinToString("\n")), shareTitle)) }, Modifier.weight(1f), enabled = lines.isNotEmpty()) { Text(stringResource(R.string.dbg_log_share)) }
+        SecondaryButton({ Ops.log.value = emptyList() }, Modifier.weight(1f), enabled = lines.isNotEmpty()) { Text(stringResource(R.string.dbg_log_clear)) }
     }
-    if (lines.isEmpty()) Text("Nothing logged yet.", style = MaterialTheme.typography.bodySmall, color = muted)
-    else Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-        Text(lines.joinToString("\n"), Modifier.horizontalScroll(rememberScrollState()).padding(12.dp), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, softWrap = false)
+    if (lines.isEmpty()) Text(stringResource(R.string.dbg_log_empty), style = MaterialTheme.typography.bodySmall, color = muted)
+    else {
+        val shown = lines.takeLast(SHOWN); val list = rememberLazyListState()
+        LaunchedEffect(lines.size) { list.scrollToItem(shown.lastIndex) }          // the log follows the newest line
+        if (lines.size > shown.size) Text(stringResource(R.string.dbg_log_older, lines.size - shown.size), style = MaterialTheme.typography.bodySmall, color = muted)
+        Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp), list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(shown) { Text(it, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace) }
+            }
+        }
     }
-    Text("Time-stamped logs of every operation: ${ctx.getExternalFilesDir("logs")}", style = MaterialTheme.typography.bodySmall, color = muted)
+    SelectionContainer { Text(stringResource(R.string.dbg_log_where, ctx.getExternalFilesDir("logs").toString()), style = MaterialTheme.typography.bodySmall, color = muted) }
 }

@@ -1,31 +1,31 @@
 package dev.fit3.toolkit
 
-import android.annotation.SuppressLint
-import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.BatteryManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-private fun phoneBattery(ctx: Context) = (ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-private val STEPS = listOf("Prepare", "Reset", "Connect", "Options", "Build", "Install", "Done")
+private val STEPS = listOf(R.string.step_prepare, R.string.step_reset, R.string.step_connect, R.string.step_options, R.string.step_build, R.string.step_install, R.string.step_done)
 private val small @Composable get() = MaterialTheme.typography.bodySmall
-private val muted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 
 /** The choices of the options step, kept on the phone */
 private class Options(private val sp: android.content.SharedPreferences) {
@@ -37,7 +37,10 @@ private class Options(private val sp: android.content.SharedPreferences) {
     val variant get() = if (keyboard) "keyboard" else "plain"
 }
 
-/** The first tab: from a watch on stock firmware to the hub, one step at a time. The step and the choices are kept on the phone, so the wizard can be left and resumed. */
+/**
+ * The first tab: from a watch on stock firmware to the hub, one step at a time. The step and the choices are kept on the phone, so the wizard can be left and resumed.
+ * Every step answers with what is still missing (a string resource) or null when it can be left: the Next button says why it is off instead of just being grey.
+ */
 @Composable
 fun ColumnScope.Setup(addr: String, setAddr: (String) -> Unit, ok: Boolean, busy: Boolean) {
     val ctx = LocalContext.current
@@ -47,117 +50,151 @@ fun ColumnScope.Setup(addr: String, setAddr: (String) -> Unit, ok: Boolean, busy
     var tested by remember { mutableStateOf(sp.getString("tested", "") == addr && addr.isNotEmpty()) }
     val stock by Ops.stock.collectAsState(); val built by Ops.built.collectAsState(); val manifest = remember { Ops.manifest(ctx) }
     LaunchedEffect(Unit) { if (Ops.stock.value == null && Ops.stockFile(ctx).exists()) OpService.run(ctx) { Ops.refreshStock(ctx) } }
+    val names = STEPS.map { stringResource(it) }
+    val scroll = rememberScrollState()
+    LaunchedEffect(step) { scroll.scrollTo(0) }          // a new step starts at its top
 
-    var canNext = true
-    Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Stepper(STEPS, step) }
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    var missing: Int? = null
+    Column(Modifier.weight(1f).verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Stepper(names, step)          // inside the scrolling area: on a low screen it gives its room back
         when (step) {
-            0 -> canNext = StepPrepare(stock, busy, opt)
-            1 -> canNext = StepReset()
-            2 -> canNext = StepConnect(addr, setAddr, ok, busy, tested) { tested = true; sp.edit().putString("tested", addr).apply() }
-            3 -> canNext = StepOptions(manifest, opt)
-            4 -> canNext = StepBuild(manifest, opt, built, stock, busy)
-            5 -> canNext = StepInstall(addr, ok, busy, built, opt)
+            0 -> missing = StepPrepare(stock, busy, opt)
+            1 -> missing = StepReset()
+            2 -> missing = StepConnect(addr, setAddr, ok, busy, tested) { tested = true; sp.edit().putString("tested", addr).apply() }
+            3 -> missing = StepOptions(manifest, opt)
+            4 -> missing = StepBuild(manifest, opt, built, stock, busy)
+            5 -> missing = StepInstall(addr, ok, busy, built, opt)
             else -> StepDone(opt.patches) { go(3) }
         }
     }
-    HorizontalDivider()
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        SecondaryButton({ go(step - 1) }, Modifier.weight(1f), enabled = step > 0 && !busy) { Text("Back") }
-        if (step < STEPS.lastIndex) PrimaryButton({ go(step + 1) }, Modifier.weight(1f), enabled = canNext && !busy) { Text("Next") }
-        else PrimaryButton({ go(0) }, Modifier.weight(1f)) { Text("Start over") }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column {
+            HorizontalDivider()
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val why = missing
+                if (why != null && !busy && step < STEPS.lastIndex) Text(stringResource(why), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = small, color = muted)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SecondaryButton({ go(step - 1) }, Modifier.weight(1f), enabled = step > 0 && !busy) { Text(stringResource(R.string.back)) }
+                    if (step < STEPS.lastIndex) PrimaryButton({ go(step + 1) }, Modifier.weight(1f), enabled = missing == null && !busy) { Text(stringResource(R.string.next)) }
+                    else PrimaryButton({ go(0) }, Modifier.weight(1f)) { Text(stringResource(R.string.start_over)) }
+                }
+            }
+        }
     }
 }
 
+// the watch's own menus are quoted as the watch shows them; they are not ours to translate
+private val MENU_VERSION = arrayOf("Settings", "About band", "Software information")
+private val MENU_RESET = arrayOf("Settings", "General", "Reset")
+
 @Composable
-private fun StepPrepare(stock: StockInfo?, busy: Boolean, opt: Options): Boolean {
-    val ctx = LocalContext.current; var consent by remember { mutableStateOf(false) }
-    Text("Tick each one when it is true:", style = MaterialTheme.typography.bodyLarge)
-    CheckRow(opt.prep and 1 != 0, { opt.prepSet(1, it) }) { Text("The watch runs firmware R390XXU0AZA3, exactly. Check it here:", style = MaterialTheme.typography.bodyMedium); MenuPath("Settings", "About band", "Software information") }
-    CheckRow(opt.prep and 2 != 0, { opt.prepSet(2, it) }) { Text("The watch is at 50 % or more, the phone at 30 % or more.", style = MaterialTheme.typography.bodyMedium) }
-    CheckRow(opt.prep and 4 != 0, { opt.prepSet(4, it) }) { Text("Galaxy Wearable is closed.", style = MaterialTheme.typography.bodyMedium) }
+private fun StepPrepare(stock: StockInfo?, busy: Boolean, opt: Options): Int? {
+    val ctx = LocalContext.current; var consent by rememberSaveable { mutableStateOf(false) }
+    Text(stringResource(R.string.prep_tick), style = MaterialTheme.typography.bodyLarge)
+    CheckRow(opt.prep and 1 != 0, { opt.prepSet(1, it) }) { Text(stringResource(R.string.prep_firmware), style = MaterialTheme.typography.bodyMedium); MenuPath(*MENU_VERSION) }
+    CheckRow(opt.prep and 2 != 0, { opt.prepSet(2, it) }) { Text(stringResource(R.string.prep_battery), style = MaterialTheme.typography.bodyMedium) }
+    CheckRow(opt.prep and 4 != 0, { opt.prepSet(4, it) }) { Text(stringResource(R.string.prep_wearable), style = MaterialTheme.typography.bodyMedium) }
     HorizontalDivider()
-    Text("Stock package", style = MaterialTheme.typography.titleMedium)
-    Text("Samsung's stock-aza3.bin. It stays on this phone and is not part of this app. Keep a copy: it is your way back.", style = small, color = muted)
+    Text(stringResource(R.string.prep_stock), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.prep_stock_body), style = small, color = muted)
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
-        OpService.run(ctx) { Ops.guard("Copy the stock package") { ctx.contentResolver.openInputStream(uri)!!.use { i -> Ops.stockFile(ctx).outputStream().use { i.copyTo(it) } }; Ops.refreshStockNow(ctx) } }
+        OpService.run(ctx) { Ops.guard(OpKind.CopyStock) { ctx.contentResolver.openInputStream(uri)!!.use { i -> Ops.stockFile(ctx).outputStream().use { i.copyTo(it) } }; Ops.refreshStockNow(ctx) } }
     }
-    PrimaryButton({ pick.launch(arrayOf("*/*")) }, enabled = !busy) { Text("Choose the file") }
-    TextButton({ consent = true }, Modifier.fillMaxWidth(), enabled = !busy) { Text("or download it from a third party…") }
+    StepAction({ pick.launch(arrayOf("*/*")) }, primary = stock?.ok != true, enabled = !busy) { Text(stringResource(if (stock == null) R.string.prep_choose else R.string.prep_choose_other)) }
+    TextButton({ consent = true }, Modifier.fillMaxWidth(), enabled = !busy) { Text(stringResource(R.string.prep_download)) }
     stock?.let {
-        if (it.ok) Notice(Tone.Good, "R390XXU0AZA3 package, ${it.size / 1_000_000.0} MB".replace(Regex("(\\.\\d)\\d+"), "$1")) {
-            Text(if (it.known) "Matches the SHA-256 recorded in the docs." else "A different copy than the documented one; structure and checksums are right.", style = small)
-            Text(it.sha256, style = MaterialTheme.typography.labelSmall) }
-        else Notice(Tone.Warn, "Not usable") { Text(it.why, style = small) }
+        if (it.ok) Notice(Tone.Good, stringResource(R.string.prep_good, it.size / 1_000_000.0)) {
+            Text(stringResource(if (it.known) R.string.prep_known else R.string.prep_unknown), style = small)
+            HashText(it.sha256) }
+        else Notice(Tone.Warn, stringResource(R.string.prep_bad)) { Text(it.why, style = small) }
     }
-    if (consent) AlertDialog({ consent = false }, title = { Text("Download from a third party?") },
-        text = { Text("The file comes from the fit3-flasher project on GitHub, which is not ours and has no licence. GitHub sees the request. Prefer your own copy. The file is checked afterwards.") },
-        confirmButton = { TextButton({ consent = false; OpService.run(ctx) { Ops.downloadStock(ctx) } }) { Text("Download") } }, dismissButton = { TextButton({ consent = false }) { Text("Cancel") } })
-    return stock?.ok == true && opt.prep == 7
+    if (consent) AlertDialog({ consent = false }, title = { Text(stringResource(R.string.dl_title)) },
+        text = { Text(stringResource(R.string.dl_body)) },
+        confirmButton = { TextButton({ consent = false; OpService.run(ctx) { Ops.downloadStock(ctx) } }) { Text(stringResource(R.string.dl_go)) } }, dismissButton = { TextButton({ consent = false }) { Text(stringResource(R.string.cancel)) } })
+    return if (opt.prep != 7) R.string.gate_prep else if (stock?.ok != true) R.string.gate_stock else null
 }
 
 @Composable
-private fun StepReset(): Boolean {
-    var sure by remember { mutableStateOf(false) }
-    Notice(Tone.Warn, "A factory reset erases the watch") { Text("Watch faces, settings and data are lost. You pair the watch again afterwards.", style = MaterialTheme.typography.bodyMedium) }
-    Text("A watch on Samsung's firmware accepts our upload only on its setup screen, the one after a reset.", style = MaterialTheme.typography.bodyMedium)
-    Bullet("On the watch, open:") { MenuPath("Settings", "General", "Reset"); Text("The name may differ by version.", style = small, color = muted) }
-    Bullet("Confirm, wait for the restart and leave it on the welcome screen.")
-    CheckRow(sure, { sure = it }) { Text("The watch is on its setup screen, or already runs this toolkit.", style = MaterialTheme.typography.bodyMedium) }
-    return sure
+private fun StepReset(): Int? {
+    var sure by rememberSaveable { mutableStateOf(false) }
+    Notice(Tone.Warn, stringResource(R.string.reset_warn)) { Text(stringResource(R.string.reset_warn_body), style = MaterialTheme.typography.bodyMedium) }
+    Text(stringResource(R.string.reset_why), style = MaterialTheme.typography.bodyMedium)
+    Bullet(stringResource(R.string.reset_open)) { MenuPath(*MENU_RESET); Text(stringResource(R.string.reset_name_differs), style = small, color = muted) }
+    Bullet(stringResource(R.string.reset_confirm))
+    CheckRow(sure, { sure = it }) { Text(stringResource(R.string.reset_sure), style = MaterialTheme.typography.bodyMedium) }
+    return if (sure) null else R.string.gate_reset
 }
 
-@SuppressLint("MissingPermission")
 @Composable
-private fun StepConnect(addr: String, setAddr: (String) -> Unit, ok: Boolean, busy: Boolean, tested: Boolean, onTested: () -> Unit): Boolean {
+private fun StepConnect(addr: String, setAddr: (String) -> Unit, ok: Boolean, busy: Boolean, tested: Boolean, onTested: () -> Unit): Int? {
     val ctx = LocalContext.current
-    val status by Ops.status.collectAsState()
-    Text("Pair the watch in Android's Bluetooth settings (not in Galaxy Wearable). The upload needs it.", style = MaterialTheme.typography.bodyLarge)
-    SecondaryButton({ ctx.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) { Text("Open Bluetooth settings", maxLines = 1) }
+    val state by Ops.state.collectAsState()
+    val noAnswer = (state as? OpState.Failed)?.kind == OpKind.ListApps
+    Text(stringResource(R.string.conn_pair), style = MaterialTheme.typography.bodyLarge)
+    SecondaryButton({ ctx.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) { Text(stringResource(R.string.conn_bt_settings)) }
     DevicePicker(addr, setAddr)
     HorizontalDivider()
-    PrimaryButton({ OpService.run(ctx) { Ops.listSlots(ctx, addr); onTested() } }, enabled = ok && !busy) { Text("Test the connection") }
-    Text("Reads only. The address stays on this phone.", style = small, color = muted)
-    if (tested) Notice(Tone.Good, "The watch answered") else if (status.contains("failed")) Notice(Tone.Warn, "No answer") { Text("Is it on the setup screen, paired, with Galaxy Wearable closed? Details in Debug → Log.", style = small) }
-    return ok && tested
+    StepAction({ OpService.run(ctx) { Ops.listSlots(ctx, addr); onTested() } }, primary = !tested, enabled = ok && !busy) { Text(stringResource(R.string.conn_test)) }
+    if (!ok) Why(R.string.gate_watch)
+    Text(stringResource(R.string.conn_reads_only), style = small, color = muted)
+    if (tested) Notice(Tone.Good, stringResource(R.string.conn_answered)) else if (noAnswer) Notice(Tone.Warn, stringResource(R.string.conn_no_answer)) { Text(stringResource(R.string.conn_no_answer_body), style = small) }
+    return if (!ok) R.string.gate_watch else if (!tested) R.string.gate_test else null
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StepOptions(manifest: Manifest?, opt: Options): Boolean {
-    if (manifest == null) { Notice(Tone.Warn, "No loaders in this app") { Text("Built with -PskipVariants: it cannot build a package. Upload a ready one in Debug.", style = small) }; return false }
+private fun StepOptions(manifest: Manifest?, opt: Options): Int? {
+    if (manifest == null) { Notice(Tone.Warn, stringResource(R.string.opt_no_loaders)) { Text(stringResource(R.string.opt_no_loaders_body), style = small) }; return R.string.gate_no_loaders }
     val kb = manifest.variant("keyboard"); val plain = manifest.variant("plain"); val v = if (opt.keyboard) kb else plain
-    SwitchRow("Reply keyboard", opt.keyboard, { opt.keyboard = it; opt.save() }, "Write replies to notifications on the watch.")
+    SwitchRow(stringResource(R.string.opt_keyboard), opt.keyboard, { opt.keyboard = it; opt.save() }, stringResource(R.string.opt_keyboard_body))
     if (opt.keyboard) {
-        var pick by remember { mutableStateOf(false) }
+        var pick by rememberSaveable { mutableStateOf(false) }
         val chosenNames = opt.langs.mapNotNull { id -> kb.languages.firstOrNull { it.id == id }?.name }.joinToString(", ")      // in the order picked: the first is the fallback
         Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
             Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text("Languages (${opt.langs.size} of ${kb.languages.size})", style = MaterialTheme.typography.labelMedium); Text(chosenNames.ifEmpty { "None chosen" }, style = MaterialTheme.typography.titleSmall, maxLines = 2) }
-                TextButton({ pick = true }, Modifier.heightIn(min = 48.dp)) { Text("Change") }
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.opt_languages, opt.langs.size, kb.languages.size), style = MaterialTheme.typography.labelMedium)
+                    Text(chosenNames.ifEmpty { stringResource(R.string.none_chosen) }, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
+                TextButton({ pick = true }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.change)) }
             }
         }
-        if (pick) AlertDialog({ pick = false }, title = { Text("Reply keyboard languages") },
-            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    kb.languages.forEach { l -> val on = l.id in opt.langs; FilterChip(on, { opt.langs = if (on) opt.langs - l.id else opt.langs + l.id; opt.save() }, label = { Text(l.name) },
-                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primaryContainer, selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer)) }
-                }
-                Text("The first one you pick is the fallback when the watch's language has no layout.", style = small, color = muted)
-            } },
-            confirmButton = { TextButton({ pick = false }) { Text("Done") } },
-            dismissButton = { Row { TextButton({ opt.langs = kb.languages.map { it.id }; opt.save() }) { Text("All") }; TextButton({ opt.langs = emptyList(); opt.save() }) { Text("None") } } })
-        if (opt.langs.isEmpty()) Text("Pick at least one language.", style = small, color = MaterialTheme.colorScheme.error)
-        else Text("The watch follows its system language. Fallback: ${kb.languages.first { it.id == opt.langs.first() }.name}.", style = small, color = muted)
+        if (pick) LanguageDialog(kb, opt) { pick = false }
+        if (opt.langs.isEmpty()) Text(stringResource(R.string.opt_pick_one), style = small, color = MaterialTheme.colorScheme.error)
+        else Text(stringResource(R.string.opt_follows, kb.languages.first { it.id == opt.langs.first() }.name), style = small, color = muted)
     }
     HorizontalDivider()
-    SwitchRow("Bluetooth patches", opt.patches, { opt.patches = it; opt.save() },
-        if (opt.patches) "Needed to install apps from a phone or PC. Anyone in Bluetooth range can reach the watch." else "Off: stock Bluetooth. Installing apps later needs another factory reset.")
+    SwitchRow(stringResource(R.string.opt_patches), opt.patches, { opt.patches = it; opt.save() }, stringResource(if (opt.patches) R.string.opt_patches_on else R.string.opt_patches_off))
     HorizontalDivider()
-    Text("Flash used: ${v.freeUsed / 1000} of ${v.free / 1000} kB", style = small, color = muted)
+    Text(stringResource(R.string.opt_flash_used, v.freeUsed / 1000, v.free / 1000), style = small, color = muted)
     LinearProgressIndicator(progress = { v.freeUsed.toFloat() / v.free }, Modifier.fillMaxWidth())
-    return !opt.keyboard || opt.langs.isNotEmpty()
+    return if (opt.keyboard && opt.langs.isEmpty()) R.string.gate_langs else null
+}
+
+/** The languages as a list of 56 dp rows with check boxes (a chip is 32 dp high and sits too close to its neighbours); the first one picked wears the "Fallback" tag */
+@Composable
+private fun LanguageDialog(kb: Variant, opt: Options, onDismiss: () -> Unit) {
+    AlertDialog(onDismiss, title = { Text(stringResource(R.string.lang_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton({ opt.langs = kb.languages.map { it.id }; opt.save() }) { Text(stringResource(R.string.all)) }
+                    TextButton({ opt.langs = emptyList(); opt.save() }) { Text(stringResource(R.string.none)) }
+                }
+                kb.languages.forEach { l ->
+                    val on = l.id in opt.langs
+                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(on, role = Role.Checkbox) { opt.langs = if (on) opt.langs - l.id else opt.langs + l.id; opt.save() }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Checkbox(on, null)
+                        Text(l.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        if (on && opt.langs.first() == l.id) Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
+                            Text(stringResource(R.string.lang_fallback), Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium) }
+                    }
+                }
+                Text(stringResource(R.string.lang_hint), Modifier.padding(top = 8.dp), style = small, color = muted)
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.done)) } })
 }
 
 /** the layouts of the picked languages, each once, in the order of the first pick (the first is the fallback) */
@@ -167,79 +204,46 @@ private fun layouts(m: Manifest?, picked: List<String>): List<String> {
 }
 
 @Composable
-private fun StepBuild(manifest: Manifest?, opt: Options, built: String?, stock: StockInfo?, busy: Boolean): Boolean {
+private fun StepBuild(manifest: Manifest?, opt: Options, built: String?, stock: StockInfo?, busy: Boolean): Int? {
     val ctx = LocalContext.current
     LaunchedEffect(Unit) { if (Ops.built.value == null && Ops.packageFile(ctx).exists()) Ops.built.value = try { Ops.checkPackage(ctx, Ops.packageFile(ctx).path) } catch (_: Exception) { null } }
     val names = manifest?.variant("keyboard")?.let { k -> opt.langs.mapNotNull { id -> k.languages.firstOrNull { it.id == id }?.name } }?.joinToString(", ")
-    Text("Your stock file plus our loader, patched on this phone.", style = MaterialTheme.typography.bodyLarge)
-    Bullet(if (opt.keyboard) "Reply keyboard: $names" else "No reply keyboard")
-    Bullet(if (opt.patches) "Bluetooth patches on" else "Bluetooth patches off")
-    PrimaryButton({ OpService.run(ctx) { Ops.buildPackage(ctx, opt.variant, opt.patches, if (opt.keyboard) layouts(manifest, opt.langs) else null) } }, enabled = stock?.ok == true && manifest != null && !busy) { Text(if (built == null) "Build the package" else "Build again") }
-    if (built != null) Notice(Tone.Good, "Built and checked") {
-        Text("Every checksum, the stock updater and the version are right.", style = small)
-        Text("${Ops.packageFile(ctx).length() / 1000} kB · $built", style = MaterialTheme.typography.labelSmall) }
-    return built != null
+    val canBuild = stock?.ok == true && manifest != null
+    Text(stringResource(R.string.build_intro), style = MaterialTheme.typography.bodyLarge)
+    Bullet(if (opt.keyboard) stringResource(R.string.build_kb, names ?: "") else stringResource(R.string.build_no_kb))
+    Bullet(stringResource(if (opt.patches) R.string.build_patches_on else R.string.build_patches_off))
+    StepAction({ OpService.run(ctx) { Ops.buildPackage(ctx, opt.variant, opt.patches, if (opt.keyboard) layouts(manifest, opt.langs) else null) } }, primary = built == null, enabled = canBuild && !busy) {
+        Text(stringResource(if (built == null) R.string.build_go else R.string.build_again)) }
+    if (!canBuild) Why(R.string.gate_stock)
+    if (built != null) Notice(Tone.Good, stringResource(R.string.build_done)) {
+        Text(stringResource(R.string.build_done_body), style = small)
+        Text(stringResource(R.string.build_size, Ops.packageFile(ctx).length() / 1000, built), style = MaterialTheme.typography.labelSmall) }
+    return if (built != null) null else R.string.gate_build
 }
 
 @Composable
-private fun StepInstall(addr: String, ok: Boolean, busy: Boolean, built: String?, opt: Options): Boolean {
-    val ctx = LocalContext.current; var s by remember { mutableIntStateOf(0) }; var typed by remember { mutableStateOf("") }
+private fun StepInstall(addr: String, ok: Boolean, busy: Boolean, built: String?, opt: Options): Int? {
+    val ctx = LocalContext.current; var s by rememberSaveable { mutableIntStateOf(0) }
     val path = Ops.packageFile(ctx).path
-    Text("Uploads the package, then starts the update. It cannot be cancelled.", style = MaterialTheme.typography.bodyLarge)
-    SwitchRow("Read back and compare", opt.verify, { opt.verify = it; opt.save() }, if (opt.verify) "Checks every byte on the watch before installing. Takes about as long again." else "Skipped: installs after the upload's own checks only.")
-    DangerButton({ s = 1 }, enabled = ok && built != null && !busy) { Text("Install") }
-    Notice(Tone.Info, "Do not touch the watch afterwards") { Text("It restarts several times. Wait until it shows the setup screen or a watch face.", style = small) }
-    if (s == 1) AlertDialog({ s = 0 }, title = { Text("Start the update?") },
-        text = { Text("The watch must be at 50 % or more (the phone is at ${phoneBattery(ctx)} %). It takes several minutes and cannot be cancelled.") },
-        confirmButton = { TextButton({ s = 2; typed = "" }) { Text("Continue") } }, dismissButton = { TextButton({ s = 0 }) { Text("Cancel") } })
-    if (s == 2) AlertDialog({ s = 0 }, title = { Text("Type FLASH to confirm") }, text = { OutlinedTextField(typed, { typed = it }, singleLine = true) },
-        confirmButton = { TextButton({ s = 0; OpService.run(ctx) { Ops.flash(ctx, addr, path, opt.verify, true) } }, enabled = typed.trim() == "FLASH" && phoneBattery(ctx) >= 30) { Text("Flash") } },
-        dismissButton = { TextButton({ s = 0 }) { Text("Cancel") } })
-    val status by Ops.status.collectAsState()
-    return status.startsWith("Flash: done")
+    Text(stringResource(R.string.install_intro), style = MaterialTheme.typography.bodyLarge)
+    SwitchRow(stringResource(R.string.install_verify), opt.verify, { opt.verify = it; opt.save() }, stringResource(if (opt.verify) R.string.install_verify_on else R.string.install_verify_off))
+    Notice(Tone.Info, stringResource(R.string.install_wait)) { Text(stringResource(R.string.install_wait_body), style = small) }          // read before the button, not after it
+    DangerButton({ s = 1 }, enabled = ok && built != null && !busy) { Text(stringResource(R.string.install_go)) }
+    if (!ok) Why(R.string.gate_watch) else if (built == null) Why(R.string.gate_build)
+    FlashConfirm(s, { s = it }, compareFirst = false) { OpService.run(ctx) { Ops.flash(ctx, addr, path, opt.verify, true) } }
+    val state by Ops.state.collectAsState()
+    return if (state == OpState.Done(OpKind.Flash)) null else R.string.gate_install
 }
 
 @Composable
 private fun StepDone(patches: Boolean, buildWithout: () -> Unit) {
-    Notice(Tone.Good, "When the watch is back, you are done") { Text("World Clock in the app list is now the Application Hub.", style = MaterialTheme.typography.bodyMedium) }
-    Bullet("Install apps in the Apps tab.")
-    Bullet("To use Samsung's app again, pair the watch in Galaxy Wearable. Close it before using this one.")
+    Notice(Tone.Good, stringResource(R.string.done_title)) { Text(stringResource(R.string.done_body), style = MaterialTheme.typography.bodyMedium) }
+    Bullet(stringResource(R.string.done_apps))
+    Bullet(stringResource(R.string.done_samsung))
     if (patches) {
         HorizontalDivider()
-        Text("Close the door (optional)", style = MaterialTheme.typography.titleSmall)
-        Text("The Bluetooth patches leave the watch open to anyone in range. Build again with them off once you no longer need to install apps. Installing later then needs a factory reset.", style = small, color = muted)
-        SecondaryButton(buildWithout) { Text("Change the options") }
+        Text(stringResource(R.string.done_close), style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.done_close_body), style = small, color = muted)
+        SecondaryButton(buildWithout) { Text(stringResource(R.string.done_change)) }
     }
-}
-
-/**
- * The chosen watch as one row with a Change button; the paired devices are in a dialog (the ones named like a Galaxy Fit first, the rest under their own heading), so the list never pushes the
- * next button off the screen. The one Fit is chosen when nothing is chosen yet.
- */
-@SuppressLint("MissingPermission")
-@Composable
-fun DevicePicker(addr: String, set: (String) -> Unit) {
-    val ctx = LocalContext.current; var open by remember { mutableStateOf(false) }; var refresh by remember { mutableIntStateOf(0) }
-    val bonded = remember(refresh, open) { try { (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bondedDevices?.toList() ?: emptyList() } catch (_: SecurityException) { emptyList() } }
-    val (fits, others) = bonded.sortedBy { (it.name ?: it.address).lowercase() }.partition { Regex("galaxy\\s*fit|fit\\s*3", RegexOption.IGNORE_CASE).containsMatchIn(it.name ?: "") }
-    LaunchedEffect(bonded.size) { if (addr.isEmpty() && fits.size == 1) set(fits[0].address) }
-    val chosen = bonded.firstOrNull { it.address == addr }
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
-        Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text("Watch", style = MaterialTheme.typography.labelMedium); Text(chosen?.name ?: if (addr.isEmpty()) "None chosen" else addr, style = MaterialTheme.typography.titleSmall, maxLines = 1) }
-            TextButton({ open = true }, Modifier.heightIn(min = 48.dp)) { Text("Change") }
-        }
-    }
-    if (open) AlertDialog({ open = false }, title = { Text("Paired devices") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                @Composable fun entry(d: android.bluetooth.BluetoothDevice) = Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).selectable(d.address == addr, role = Role.RadioButton, onClick = { set(d.address); open = false }), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RadioButton(d.address == addr, null); Text(d.name ?: d.address, style = MaterialTheme.typography.bodyLarge) }
-                if (bonded.isEmpty()) Text("No paired devices yet.", style = small, color = muted)
-                else if (fits.isEmpty()) Text("No paired Galaxy Fit found. Pair the watch, then tap Refresh.", style = small, color = muted)
-                fits.forEach { entry(it) }
-                if (others.isNotEmpty()) { Text("Other paired devices", style = MaterialTheme.typography.labelLarge, color = muted, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)); others.forEach { entry(it) } }
-            }
-        },
-        confirmButton = { TextButton({ open = false }) { Text("Close") } }, dismissButton = { TextButton({ refresh++ }) { Text("Refresh") } })
 }

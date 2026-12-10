@@ -15,8 +15,8 @@ class OpService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("ops", "Watch operations", NotificationManager.IMPORTANCE_LOW))
-        val n = Notification.Builder(this, "ops").setContentTitle("Fit3 Toolkit").setContentText("Talking to the watch: keep the phone close")
+        nm.createNotificationChannel(NotificationChannel("ops", getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW))
+        val n = Notification.Builder(this, "ops").setContentTitle(getString(R.string.app_title)).setContentText(getString(R.string.notif_text))
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setOngoing(true).build()
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         val job = Ops.pending; Ops.pending = null

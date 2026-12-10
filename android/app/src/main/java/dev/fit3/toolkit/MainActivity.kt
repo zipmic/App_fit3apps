@@ -20,7 +20,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import java.io.File
 
@@ -38,26 +43,40 @@ class MainActivity : ComponentActivity() {
 }
 
 private fun prefs(c: Context) = c.getSharedPreferences("fit3", Context.MODE_PRIVATE)          // the watch's address stays here, on this phone only
-private val ADDR_RE = Regex("([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
+
+/** On a tablet or a phone on its side the text stays in a column this wide instead of running along the whole screen */
+private val MAX_WIDTH = 640.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun App() {
     val ctx = LocalContext.current
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var picking by rememberSaveable { mutableStateOf(false) }
     var addr by remember { mutableStateOf(prefs(ctx).getString("addr", "") ?: "") }
-    val tabs = listOf("Setup", "Apps", "Debug")
-    val busy by Ops.busy.collectAsState(); val status by Ops.status.collectAsState(); val prog by Ops.progress.collectAsState()
-    Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        PrimaryTabRow(selectedTabIndex = tab) { tabs.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, Modifier.heightIn(min = 48.dp), text = { Text(t, style = MaterialTheme.typography.labelLarge) }) } }
-        if (busy || status.isNotEmpty()) Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { StatusCard(busy, status, prog) }
-        val ok = ADDR_RE.matches(addr); val setAddr = { a: String -> addr = a; prefs(ctx).edit().putString("addr", a).apply() }
-        if (tab == 0) Setup(addr, setAddr, ok, busy)          // the wizard has its own scrolling area and a bar of buttons below it
-        else Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            when (tab) {
-                1 -> Apps(addr, setAddr, ok, busy)
-                else -> Debug(addr, setAddr, ok, busy)
+    val tabs = listOf(R.string.tab_setup, R.string.tab_apps, R.string.tab_debug)
+    val busy by Ops.busy.collectAsState(); val state by Ops.state.collectAsState(); val prog by Ops.progress.collectAsState()
+    val ok = ADDR_RE.matches(addr); val setAddr = { a: String -> addr = a; prefs(ctx).edit().putString("addr", a).apply() }
+    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {          // imePadding: the keyboard lifts the page, so a field being typed in is never under it
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.app_title), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+            WatchPill(addr, setAddr) { picking = true }
+        }
+        PrimaryTabRow(selectedTabIndex = tab) { tabs.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, Modifier.heightIn(min = 48.dp), text = { Text(stringResource(t), style = MaterialTheme.typography.labelLarge, maxLines = 1) }) } }
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = MAX_WIDTH).fillMaxSize()) {
+                if (state is OpState.Running || state is OpState.Failed) Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    StatusCard(state, prog, onDismiss = { Ops.state.value = OpState.Idle }, onDetails = { tab = 2 })
+                }
+                if (tab == 0) Setup(addr, setAddr, ok, busy)          // the wizard has its own scrolling area and a bar of buttons below it
+                else Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (tab) {
+                        1 -> Apps(addr, setAddr, ok, busy) { picking = true }
+                        else -> Debug(addr, setAddr, ok, busy)
+                    }
+                }
             }
         }
     }
+    if (picking) DevicePickerDialog(addr, setAddr) { picking = false }
 }
