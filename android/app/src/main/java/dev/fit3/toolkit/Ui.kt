@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -59,6 +60,8 @@ import androidx.compose.ui.unit.dp
 internal val ADDR_RE = Regex("([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
 internal fun phoneBattery(ctx: Context) = (ctx.getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
 internal val muted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+/** the system font is much larger than normal: layouts that are tight at normal size give way (a button moves under its text, the title steps aside) */
+internal val largeFont @Composable get() = LocalDensity.current.fontScale > 1.3f
 
 // ---- buttons: every one is as wide as its column and at least 52 dp high (Android asks for 48)
 
@@ -86,9 +89,9 @@ enum class Tone { Info, Good, Warn }
 
 /** The mark of a notice, drawn (a glyph from a font may turn into a colour emoji, or be clipped at a large font size) */
 @Composable
-private fun ToneIcon(tone: Tone, color: Color) {
+internal fun ToneIcon(tone: Tone, color: Color, iconSize: androidx.compose.ui.unit.Dp = 28.dp) {
     val name = stringResource(when (tone) { Tone.Info -> R.string.tone_info; Tone.Good -> R.string.tone_good; Tone.Warn -> R.string.tone_warn })
-    Canvas(Modifier.size(28.dp).semantics { contentDescription = name }) {
+    Canvas(Modifier.size(iconSize).semantics { contentDescription = name }) {
         val w = 2.dp.toPx(); val s = size.width; val cap = StrokeCap.Round
         drawCircle(color, radius = s / 2 - w / 2, style = Stroke(w))
         when (tone) {
@@ -112,6 +115,43 @@ fun Notice(tone: Tone, title: String, modifier: Modifier = Modifier, action: (@C
     }
 }
 
+// ---- the bottom bar: where the thumb is
+
+/** The three tab icons, drawn (Setup: a checklist, Apps: four tiles, Debug: angle brackets) */
+@Composable
+fun NavIcon(index: Int, selected: Boolean) {
+    val col = LocalContentColor.current
+    Canvas(Modifier.size(24.dp)) {
+        val w = 2.dp.toPx(); val u = size.width; val cap = StrokeCap.Round
+        when (index) {
+            0 -> for (k in 0..2) { val y = u * (.22f + .28f * k); drawCircle(col, w * .8f, Offset(u * .16f, y)); drawLine(col, Offset(u * .38f, y), Offset(u * .88f, y), w, cap) }
+            1 -> for (k in 0..3) { val x = u * (.12f + .42f * (k % 2)); val y = u * (.12f + .42f * (k / 2)); drawRoundRect(col, Offset(x, y), androidx.compose.ui.geometry.Size(u * .34f, u * .34f), androidx.compose.ui.geometry.CornerRadius(w), style = if (selected) androidx.compose.ui.graphics.drawscope.Fill else Stroke(w)) }
+            else -> {
+                drawLine(col, Offset(u * .32f, u * .25f), Offset(u * .1f, u * .5f), w, cap); drawLine(col, Offset(u * .1f, u * .5f), Offset(u * .32f, u * .75f), w, cap)
+                drawLine(col, Offset(u * .68f, u * .25f), Offset(u * .9f, u * .5f), w, cap); drawLine(col, Offset(u * .9f, u * .5f), Offset(u * .68f, u * .75f), w, cap)
+                drawLine(col, Offset(u * .56f, u * .2f), Offset(u * .44f, u * .8f), w, cap)
+            }
+        }
+    }
+}
+
+// ---- a row of a list of apps
+
+/**
+ * One row of a list of apps, for the installed ones and the examples alike, so they have the same height rules, the same distance from the dividers and the same button: a title, an optional second line
+ * and an action of one width (ROW_BUTTON_WIDTH) at the right. At a large font the action goes under the text and takes the whole width. The divider belongs to the row, so every row has the same room above and below it.
+ */
+internal val ROW_BUTTON_WIDTH = 112.dp
+@Composable
+fun AppRow(title: String, subtitle: String?, first: Boolean, action: @Composable (Modifier) -> Unit) {
+    if (!first) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+    val text: @Composable ColumnScope.() -> Unit = { Text(title, style = MaterialTheme.typography.titleSmall); if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = muted) }
+    if (largeFont) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { Column(verticalArrangement = Arrangement.spacedBy(2.dp), content = text); action(Modifier.fillMaxWidth()) }
+    else Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp), content = text); action(Modifier.width(ROW_BUTTON_WIDTH))
+    }
+}
+
 // ---- the wizard's progress
 
 /** The wizard's place: one bar segment per step (done, current, to do), the step's number and its name. No fixed-size circles, so nothing is clipped at a large font size or on a narrow screen. */
@@ -125,8 +165,10 @@ fun Stepper(names: List<String>, current: Int) {
                 Box(Modifier.weight(1f).height(if (i == current) 10.dp else 6.dp).background(if (i <= current) c.primary else c.outlineVariant, CircleShape))
             }
         }
-        Text(stringResource(R.string.step_of, current + 1, names.size), style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant)
-        Text(names[current], style = MaterialTheme.typography.headlineSmall)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(names[current], Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(R.string.step_short, current + 1, names.size), Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.labelLarge, color = c.onSurfaceVariant)
+        }
     }
 }
 
@@ -143,7 +185,7 @@ fun StatusCard(state: OpState, progress: Triple<String, Long, Long>?, onDismiss:
         colors = CardDefaults.cardColors(containerColor = if (failed != null) c.errorContainer else c.surfaceVariant, contentColor = fg)) {
         Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = if (failed != null) 0.dp else 12.dp).padding(end = if (failed != null) 0.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (failed != null) {
-                Text(stringResource(R.string.op_failed, stringResource(failed.kind.label)), Modifier.padding(end = 8.dp), style = MaterialTheme.typography.titleSmall)
+                Text(if (failed.subject != null) stringResource(R.string.op_failed_named, stringResource(failed.kind.label), failed.subject) else stringResource(R.string.op_failed, stringResource(failed.kind.label)), Modifier.padding(end = 8.dp), style = MaterialTheme.typography.titleSmall)
                 if (failed.message.isNotEmpty()) Text(failed.message, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onDetails) { Text(stringResource(R.string.op_details)) }
@@ -151,7 +193,8 @@ fun StatusCard(state: OpState, progress: Triple<String, Long, Long>?, onDismiss:
                 }
             } else {
                 val kind = (state as OpState.Running).kind
-                Text(stringResource(R.string.op_running, stringResource(kind.label)), style = MaterialTheme.typography.bodyMedium)
+                val subject = state.subject
+                Text(if (subject != null) stringResource(R.string.op_running_named, stringResource(kind.label), subject) else stringResource(R.string.op_running, stringResource(kind.label)), style = MaterialTheme.typography.bodyMedium)
                 if (progress == null || progress.third <= 0) LinearProgressIndicator(Modifier.fillMaxWidth())
                 else { val (l, d, t) = progress; LinearProgressIndicator(progress = { d.toFloat() / t }, Modifier.fillMaxWidth()); Text("$l ${d * 100 / t} %  ($d / $t B)", style = MaterialTheme.typography.labelSmall) }
             }
@@ -263,17 +306,17 @@ private val FIT_NAME = Regex("galaxy\\s*fit|fit\\s*3", RegexOption.IGNORE_CASE)
 /** The chosen watch, always in sight at the top: a dot (chosen or not), its name, and a tap opens the list of paired devices. The one Galaxy Fit is chosen when nothing is chosen yet. */
 @SuppressLint("MissingPermission")
 @Composable
-fun WatchPill(addr: String, setAddr: (String) -> Unit, onClick: () -> Unit) {
+fun WatchPill(addr: String, setAddr: (String) -> Unit, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val ctx = LocalContext.current
     val bonded = remember(addr) { bondedDevices(ctx) }
     LaunchedEffect(bonded.size) { val fits = bonded.filter { FIT_NAME.containsMatchIn(it.name ?: "") }; if (addr.isEmpty() && fits.size == 1) setAddr(fits[0].address) }
     val c = MaterialTheme.colorScheme; val name = bonded.firstOrNull { it.address == addr }?.name ?: addr.ifEmpty { null }
     val label = name ?: stringResource(R.string.watch_choose)
     val change = stringResource(R.string.watch_change)
-    Row(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = change, onClick = onClick).background(c.surfaceContainerHigh).padding(horizontal = 14.dp),
+    Row(modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = change, onClick = onClick).background(c.surfaceContainerHigh).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.size(10.dp).background(if (name != null) c.primary else c.outline, CircleShape))
-        Text(label, Modifier.widthIn(max = 180.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -286,7 +329,7 @@ fun DevicePicker(addr: String, set: (String) -> Unit) {
         Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.watch), style = MaterialTheme.typography.labelMedium)
-                Text(chosen?.name ?: if (addr.isEmpty()) stringResource(R.string.none_chosen) else addr, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(chosen?.name ?: if (addr.isEmpty()) stringResource(R.string.none_chosen) else addr, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             TextButton({ open = true }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.change)) }
         }

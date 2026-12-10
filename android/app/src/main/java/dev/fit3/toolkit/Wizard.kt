@@ -72,9 +72,11 @@ fun ColumnScope.Setup(addr: String, setAddr: (String) -> Unit, ok: Boolean, busy
             HorizontalDivider()
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val why = missing
-                if (why != null && !busy && step < STEPS.lastIndex) Text(stringResource(why), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = small, color = muted)
+                if (why != null && !busy && step < STEPS.lastIndex) Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ToneIcon(Tone.Info, MaterialTheme.colorScheme.onSurfaceVariant, 18.dp); Text(stringResource(why), style = MaterialTheme.typography.bodyMedium, color = muted)
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SecondaryButton({ go(step - 1) }, Modifier.weight(1f), enabled = step > 0 && !busy) { Text(stringResource(R.string.back)) }
+                    if (step > 0) SecondaryButton({ go(step - 1) }, Modifier.weight(1f), enabled = !busy) { Text(stringResource(R.string.back)) }          // on the first step there is nothing to go back to: Next takes the whole width
                     if (step < STEPS.lastIndex) PrimaryButton({ go(step + 1) }, Modifier.weight(1f), enabled = missing == null && !busy) { Text(stringResource(R.string.next)) }
                     else PrimaryButton({ go(0) }, Modifier.weight(1f)) { Text(stringResource(R.string.start_over)) }
                 }
@@ -102,7 +104,7 @@ private fun StepPrepare(stock: StockInfo?, busy: Boolean, opt: Options): Int? {
         OpService.run(ctx) { Ops.guard(OpKind.CopyStock) { ctx.contentResolver.openInputStream(uri)!!.use { i -> Ops.stockFile(ctx).outputStream().use { i.copyTo(it) } }; Ops.refreshStockNow(ctx) } }
     }
     StepAction({ pick.launch(arrayOf("*/*")) }, primary = stock?.ok != true, enabled = !busy) { Text(stringResource(if (stock == null) R.string.prep_choose else R.string.prep_choose_other)) }
-    TextButton({ consent = true }, Modifier.fillMaxWidth(), enabled = !busy) { Text(stringResource(R.string.prep_download)) }
+    SecondaryButton({ consent = true }, enabled = !busy) { Text(stringResource(R.string.prep_download)) }
     stock?.let {
         if (it.ok) Notice(Tone.Good, stringResource(R.string.prep_good, it.size / 1_000_000.0)) {
             Text(stringResource(if (it.known) R.string.prep_known else R.string.prep_unknown), style = small)

@@ -22,15 +22,15 @@ data class Manifest(val variants: List<Variant>) { fun variant(id: String) = var
 
 /** what an operation is, for the status card and the Apps screen; the label is a string resource, so it is translated */
 enum class OpKind(@StringRes val label: Int) {
-    ListApps(R.string.op_list_apps), Install(R.string.op_install), Remove(R.string.op_remove), Flash(R.string.op_flash), Upload(R.string.op_upload), Pull(R.string.op_pull),
+    ListApps(R.string.op_list_apps), Install(R.string.op_install), Update(R.string.op_update), Remove(R.string.op_remove), Flash(R.string.op_flash), Upload(R.string.op_upload), Pull(R.string.op_pull),
     CheckStock(R.string.op_check_stock), BuildPackage(R.string.op_build), DownloadStock(R.string.op_download), CopyStock(R.string.op_copy_stock)
 }
 /** where the last operation stands: the screens react to this, never to the wording of a message */
 sealed interface OpState {
     object Idle : OpState
-    data class Running(val kind: OpKind) : OpState
+    data class Running(val kind: OpKind, val subject: String? = null) : OpState          // subject: what it works on, e.g. the name of the app
     data class Done(val kind: OpKind) : OpState
-    data class Failed(val kind: OpKind, val message: String) : OpState
+    data class Failed(val kind: OpKind, val message: String, val subject: String? = null) : OpState
 }
 
 /** What Python reports to: log lines and progress. Public methods because Python calls them by name. */
@@ -62,15 +62,16 @@ object Ops {
     }
 
     /** runs `fn` and turns any failure (Python's f3_link.Error included) into a Failed state */
-    fun guard(kind: OpKind, fn: () -> Unit) {
-        busy.value = true; progress.value = null; state.value = OpState.Running(kind)
-        try { fn(); state.value = OpState.Done(kind) } catch (e: Exception) { sink.line("ERROR: ${e.message}"); state.value = OpState.Failed(kind, e.message?.lineSequence()?.firstOrNull()?.take(300) ?: "") } finally { busy.value = false }
+    fun guard(kind: OpKind, subject: String? = null, fn: () -> Unit) {
+        busy.value = true; progress.value = null; state.value = OpState.Running(kind, subject)
+        try { fn(); state.value = OpState.Done(kind) } catch (e: Exception) { sink.line("ERROR: ${e.message}"); state.value = OpState.Failed(kind, e.message?.lineSequence()?.firstOrNull()?.take(300) ?: "", subject) } finally { busy.value = false }
     }
 
     fun listSlots(ctx: Context, addr: String) = guard(OpKind.ListApps) { slots.value = mod(ctx).callAttr("list_slots", addr, adapter(ctx), sink, logDir(ctx)).asList().map { it.toString() } }
-    fun install(ctx: Context, addr: String, data: ByteArray, label: String, slot: Int, force: Boolean) =
-        guard(OpKind.Install) { mod(ctx).callAttr("install", addr, adapter(ctx), data, label, slot, force, sink, logDir(ctx)); listSlots(ctx, addr) }
-    fun remove(ctx: Context, addr: String, slot: Int) = guard(OpKind.Remove) { mod(ctx).callAttr("remove", addr, adapter(ctx), slot, sink, logDir(ctx)); listSlots(ctx, addr) }
+    /** `update`: an app of this name is already on the watch and its slot is rewritten (the library picks that slot itself); only the wording of the status differs */
+    fun install(ctx: Context, addr: String, data: ByteArray, label: String, slot: Int, force: Boolean, update: Boolean = false) =
+        guard(if (update) OpKind.Update else OpKind.Install, label) { mod(ctx).callAttr("install", addr, adapter(ctx), data, label, slot, force, sink, logDir(ctx)); listSlots(ctx, addr) }
+    fun remove(ctx: Context, addr: String, slot: Int, name: String? = null) = guard(OpKind.Remove, name) { mod(ctx).callAttr("remove", addr, adapter(ctx), slot, sink, logDir(ctx)); listSlots(ctx, addr) }
     fun flash(ctx: Context, addr: String, path: String, verify: Boolean, start: Boolean) =
         guard(if (start) OpKind.Flash else OpKind.Upload) { mod(ctx).callAttr("flash", addr, adapter(ctx), path, verify, start, sink, logDir(ctx)) }
     fun pull(ctx: Context, addr: String, paths: List<String>) =

@@ -32,7 +32,8 @@ fun Debug(addr: String, setAddr: (String) -> Unit, ok: Boolean, busy: Boolean) {
 @Composable
 private fun Connection(addr: String, set: (String) -> Unit) {
     DevicePicker(addr, set)
-    OutlinedTextField(addr, set, label = { Text(stringResource(R.string.dbg_address)) }, placeholder = { Text("AA:BB:CC:DD:EE:FF") }, singleLine = true, modifier = Modifier.fillMaxWidth(), isError = addr.isNotEmpty() && !ADDR_RE.matches(addr),
+    OutlinedTextField(addr, set, label = { Text(stringResource(R.string.dbg_address)) }, placeholder = { Text("AA:BB:CC:DD:EE:FF") }, textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), maxLines = 2,          // wraps instead of cutting the address off at a large font
+        modifier = Modifier.fillMaxWidth(), isError = addr.isNotEmpty() && !ADDR_RE.matches(addr),
         supportingText = { Text(stringResource(R.string.dbg_address_hint)) })
     Text(stringResource(R.string.dbg_one_client), style = MaterialTheme.typography.bodySmall, color = muted)
 }

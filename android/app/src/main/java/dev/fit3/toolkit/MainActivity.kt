@@ -23,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -37,6 +39,9 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (perms.isNotEmpty()) registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}.launch(perms.toTypedArray())
+        // A fresh start (not a rotation, not a restore after the system killed the app) forgets what was true last time: the ticks of the first step (the watch's battery, the firmware, Galaxy Wearable),
+        // the connection test and the step the wizard stood at. The choices (options, languages, watch, files) stay.
+        if (savedInstanceState == null) prefs(this).edit().remove("prep").remove("tested").putInt("step", 0).apply()
         enableEdgeToEdge()
         setContent { Fit3Theme { Surface(color = MaterialTheme.colorScheme.background) { App() } } }
     }
@@ -57,12 +62,14 @@ fun App() {
     val tabs = listOf(R.string.tab_setup, R.string.tab_apps, R.string.tab_debug)
     val busy by Ops.busy.collectAsState(); val state by Ops.state.collectAsState(); val prog by Ops.progress.collectAsState()
     val ok = ADDR_RE.matches(addr); val setAddr = { a: String -> addr = a; prefs(ctx).edit().putString("addr", a).apply() }
-    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {          // imePadding: the keyboard lifts the page, so a field being typed in is never under it
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.app_title), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-            WatchPill(addr, setAddr) { picking = true }
+    val big = largeFont; val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    // the bottom bar looks after the bottom inset itself; the keyboard lifts the page (and hides the bar), so a field being typed in is never under it
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // at a large font the pill already says what this is, and the title would be broken letter by letter
+            if (!big) Text(stringResource(R.string.app_title), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            WatchPill(addr, setAddr, if (big) Modifier.weight(1f) else Modifier.widthIn(max = 220.dp)) { picking = true }
         }
-        PrimaryTabRow(selectedTabIndex = tab) { tabs.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, Modifier.heightIn(min = 48.dp), text = { Text(stringResource(t), style = MaterialTheme.typography.labelLarge, maxLines = 1) }) } }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = MAX_WIDTH).fillMaxSize()) {
                 if (state is OpState.Running || state is OpState.Failed) Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -76,6 +83,9 @@ fun App() {
                     }
                 }
             }
+        }
+        if (!keyboard) NavigationBar {
+            tabs.forEachIndexed { i, t -> NavigationBarItem(tab == i, { tab = i }, icon = { NavIcon(i, tab == i) }, label = { Text(stringResource(t), maxLines = 1, overflow = TextOverflow.Ellipsis) }, alwaysShowLabel = true) }
         }
     }
     if (picking) DevicePickerDialog(addr, setAddr) { picking = false }

@@ -36,7 +36,7 @@ fun Apps(addr: String, setAddr: (String) -> Unit, ok: Boolean, busy: Boolean, on
     val installed = slots.mapIndexedNotNull { i, s -> if (s.isNotEmpty() && s != "free") i to s else null }
     val names = installed.map { it.second }.toSet()
     // reading the list is also the last step of an install and of a remove
-    val reading = st is OpState.Running && (st.kind == OpKind.ListApps || st.kind == OpKind.Install || st.kind == OpKind.Remove)
+    val reading = st is OpState.Running && (st.kind == OpKind.ListApps || st.kind == OpKind.Install || st.kind == OpKind.Update || st.kind == OpKind.Remove)
     val readFailed = st is OpState.Failed && st.kind == OpKind.ListApps
     val read = { OpService.run(ctx) { Ops.listSlots(ctx, addr) } }
 
@@ -51,30 +51,25 @@ fun Apps(addr: String, setAddr: (String) -> Unit, ok: Boolean, busy: Boolean, on
             Text((st as OpState.Failed).message.ifEmpty { stringResource(R.string.apps_read_failed_body) }, style = MaterialTheme.typography.bodySmall) }
         else Notice(Tone.Info, stringResource(R.string.apps_not_read), action = { NoticeButton({ read() }, enabled = ok && !busy) { Text(stringResource(R.string.apps_read)) } }) { Text(stringResource(R.string.apps_not_read_body), style = MaterialTheme.typography.bodySmall) }
     } else Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-        if (reading) LinearProgressIndicator(Modifier.fillMaxWidth()) else Spacer(Modifier.height(4.dp))
-        Column(Modifier.padding(bottom = 4.dp).alpha(if (reading) .5f else 1f)) {
+        Box(Modifier.fillMaxWidth().height(4.dp)) { if (reading) LinearProgressIndicator(Modifier.fillMaxWidth()) }          // the same strip above and below the rows, so the list does not jump while it is read
+        Column(Modifier.alpha(if (reading) .5f else 1f)) {
             if (installed.isEmpty()) Text(stringResource(R.string.apps_none), Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
             installed.forEachIndexed { k, (slot, name) ->
-                if (k > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(vertical = 8.dp)) { Text(name, style = MaterialTheme.typography.titleSmall); Text(stringResource(R.string.apps_slot, slot + 1, slots.size), style = MaterialTheme.typography.bodySmall, color = muted) }
-                    TextButton({ removing = slot }, Modifier.heightIn(min = 48.dp), enabled = ok && !busy, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.remove)) }
+                AppRow(name, stringResource(R.string.apps_slot, slot + 1, slots.size), k == 0) { m ->
+                    OutlinedButton({ removing = slot }, m.heightIn(min = 48.dp), enabled = ok && !busy, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.remove)) }
                 }
             }
         }
+        Spacer(Modifier.height(4.dp))
     }
 
     if (bundled.isNotEmpty()) {
         Heading(stringResource(R.string.apps_examples))
         Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-            Column(Modifier.padding(vertical = 4.dp)) {
-                bundled.forEachIndexed { k, app ->
-                    if (k > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(app.name, style = MaterialTheme.typography.titleSmall); if (app.description != 0) Text(stringResource(app.description), style = MaterialTheme.typography.bodySmall, color = muted) }
-                        FilledTonalButton({ OpService.run(ctx) { Ops.install(ctx, addr, Ops.readAsset(ctx, app.asset), app.name, -1, false) } }, Modifier.heightIn(min = 48.dp), enabled = ok && !busy) { Text(stringResource(if (app.name in names) R.string.update else R.string.install)) }
-                    }
+            bundled.forEachIndexed { k, app ->
+                val update = app.name in names
+                AppRow(app.name, if (app.description != 0) stringResource(app.description) else null, k == 0) { m ->
+                    FilledTonalButton({ OpService.run(ctx) { Ops.install(ctx, addr, Ops.readAsset(ctx, app.asset), app.name, -1, false, update = update) } }, m.heightIn(min = 48.dp), enabled = ok && !busy) { Text(stringResource(if (update) R.string.update else R.string.install)) }
                 }
             }
         }
@@ -86,9 +81,9 @@ fun Apps(addr: String, setAddr: (String) -> Unit, ok: Boolean, busy: Boolean, on
     if (error.isNotEmpty()) Notice(Tone.Warn, stringResource(R.string.apps_not_for_fw)) { Text(error, style = MaterialTheme.typography.bodySmall) }
     picked?.let { p ->
         Notice(Tone.Good, p.name) { Text(stringResource(R.string.apps_checks_passed, p.detail), style = MaterialTheme.typography.bodySmall) }
-        PrimaryButton({ OpService.run(ctx) { Ops.install(ctx, addr, p.data, p.name, -1, false) } }, enabled = ok && !busy) { Text(stringResource(if (p.name in names) R.string.update_named else R.string.install_named, p.name)) }
+        PrimaryButton({ OpService.run(ctx) { Ops.install(ctx, addr, p.data, p.name, -1, false, update = p.name in names) } }, enabled = ok && !busy) { Text(stringResource(if (p.name in names) R.string.update_named else R.string.install_named, p.name)) }
     }
 
     if (removing >= 0) AlertDialog({ removing = -1 }, title = { Text(stringResource(R.string.remove_title, slots.getOrNull(removing) ?: stringResource(R.string.remove_app))) }, text = { Text(stringResource(R.string.remove_body)) },
-        confirmButton = { TextButton({ val s = removing; removing = -1; OpService.run(ctx) { Ops.remove(ctx, addr, s) } }) { Text(stringResource(R.string.remove)) } }, dismissButton = { TextButton({ removing = -1 }) { Text(stringResource(R.string.cancel)) } })
+        confirmButton = { TextButton({ val s = removing; removing = -1; OpService.run(ctx) { Ops.remove(ctx, addr, s, slots.getOrNull(s)) } }) { Text(stringResource(R.string.remove)) } }, dismissButton = { TextButton({ removing = -1 }) { Text(stringResource(R.string.cancel)) } })
 }

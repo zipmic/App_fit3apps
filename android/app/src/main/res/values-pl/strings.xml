@@ -36,10 +36,12 @@
     <string name="tone_good">Sukces</string>
     <string name="tone_warn">Ostrzeżenie</string>
     <string name="step_of">Krok %1$d z %2$d</string>
+    <string name="step_short">%1$d / %2$d</string>
     <string name="step_of_names">Krok %1$d z %2$d: %3$s</string>
     <string name="path_then">, potem </string>
     <string name="op_list_apps">Odczyt aplikacji</string>
     <string name="op_install">Instalacja</string>
+    <string name="op_update">Aktualizacja</string>
     <string name="op_remove">Usuwanie</string>
     <string name="op_flash">Aktualizacja zegarka</string>
     <string name="op_upload">Wysyłanie pakietu</string>
@@ -50,6 +52,8 @@
     <string name="op_copy_stock">Kopiowanie pakietu stock</string>
     <string name="op_running">%1$s…</string>
     <string name="op_failed">%1$s: błąd</string>
+    <string name="op_running_named">%1$s: %2$s…</string>
+    <string name="op_failed_named">%1$s (%2$s): błąd</string>
     <string name="op_details">Log</string>
     <string name="op_dismiss">Zamknij</string>
     <string name="err_no_bluetooth">ten telefon nie ma Bluetootha</string>
@@ -83,7 +87,7 @@
     <string name="prep_stock_body">Plik stock-aza3.bin od Samsunga. Zostaje na tym telefonie i nie jest częścią aplikacji. Zachowaj kopię: to Twoja droga powrotna.</string>
     <string name="prep_choose">Wybierz plik</string>
     <string name="prep_choose_other">Wybierz inny plik</string>
-    <string name="prep_download">albo pobierz od strony trzeciej…</string>
+    <string name="prep_download">Pobierz od strony trzeciej</string>
     <string name="prep_good">Pakiet R390XXU0AZA3, %1$.1f MB</string>
     <string name="prep_known">Zgadza się z SHA-256 zapisanym w dokumentacji.</string>
     <string name="prep_unknown">Inna kopia niż opisana w dokumentacji; struktura i sumy kontrolne są poprawne.</string>
