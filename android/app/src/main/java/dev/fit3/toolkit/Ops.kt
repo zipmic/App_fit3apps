@@ -6,6 +6,15 @@ import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** what the phone knows about the stock package the user supplied */
+data class StockInfo(val size: Long, val sha256: String, val known: Boolean, val ok: Boolean, val why: String)
+/** one of the loader variants carried in the APK (assets/manifest.json) */
+data class Variant(val id: String, val label: String, val size: Int, val freeUsed: Int, val free: Int)
 
 /** What Python reports to: log lines and progress. Public methods because Python calls them by name. */
 class Sink {
@@ -20,6 +29,8 @@ object Ops {
     val busy = MutableStateFlow(false)
     val slots = MutableStateFlow<List<String>>(emptyList())
     val status = MutableStateFlow("")
+    val stock = MutableStateFlow<StockInfo?>(null)
+    val built = MutableStateFlow<String?>(null)          // sha256 of the package built on this phone (filesDir/package.bin), null when there is none
     @Volatile var pending: (() -> Unit)? = null     // set by the UI, run once by OpService (a foreground service, so the system keeps the process alive)
     private val sink = Sink()
 
@@ -52,4 +63,41 @@ object Ops {
     fun checkF3x(ctx: Context, data: ByteArray): Triple<String, Int, Int> =
         mod(ctx).callAttr("check_f3x", data).asList().let { Triple(it[0].toString(), it[1].toInt(), it[2].toInt()) }
     fun checkPackage(ctx: Context, path: String): String = mod(ctx).callAttr("check_package", path).toString()
+
+    // ---- the setup wizard: the stock package is the user's, the loaders are ours (assets), the patching runs here in Python
+    fun stockFile(ctx: Context) = File(ctx.filesDir, "stock.bin")
+    fun packageFile(ctx: Context) = File(ctx.filesDir, "package.bin")
+    /** the variants this APK carries, or null when it was built with -PskipVariants */
+    fun variants(ctx: Context): List<Variant>? = try {
+        val m = JSONObject(ctx.assets.open("manifest.json").bufferedReader().readText()); val a = m.getJSONArray("variants")
+        (0 until a.length()).map { a.getJSONObject(it).let { v -> Variant(v.getString("id"), v.getString("label"), v.getInt("size"), v.getInt("free_used"), v.getInt("free")) } }
+    } catch (_: Exception) { null }
+    /** the example apps carried in the APK: (asset path, display name) */
+    fun bundledApps(ctx: Context): List<Pair<String, String>> = try {
+        val names = mapOf("tennis" to "Tennis Score", "counter" to "Counter", "dice" to "Dice", "mars" to "Mars Production")
+        (ctx.assets.list("apps") ?: emptyArray()).sorted().map { "apps/$it" to (names[it.removeSuffix(".f3x")] ?: it) }
+    } catch (_: Exception) { emptyList() }
+    fun readAsset(ctx: Context, path: String): ByteArray = ctx.assets.open(path).use { it.readBytes() }
+
+    fun refreshStock(ctx: Context) = guard("Check the stock package") { refreshStockNow(ctx) }
+    fun buildPackage(ctx: Context, variantId: String, bluetoothPatches: Boolean) = guard("Build the package") {
+        built.value = null; packageFile(ctx).delete()
+        val sha = mod(ctx).callAttr("build_package", stockFile(ctx).path, readAsset(ctx, "loader-$variantId.bin"), readAsset(ctx, "icon.bin"), ctx.assets.open("manifest.json").bufferedReader().readText(),
+            variantId, bluetoothPatches, packageFile(ctx).path, sink).toString()
+        built.value = sha
+    }
+    /** the optional "Download" of the stock package from a third party's repository (the user agreed in a dialog); the SHA-256 is checked afterwards like for any other file */
+    const val STOCK_URL = "https://github.com/yuriyurin/fit3-flasher/raw/refs/heads/main/firmware/stock-aza3.bin"
+    fun downloadStock(ctx: Context) = guard("Download the stock package") {
+        val tmp = File(ctx.filesDir, "stock.part"); val c = URL(STOCK_URL).openConnection() as HttpURLConnection; c.connectTimeout = 20000; c.readTimeout = 30000
+        if (c.responseCode != 200) throw IllegalStateException("the server answered ${c.responseCode}")
+        val total = c.contentLengthLong; var n = 0L
+        c.inputStream.use { i -> tmp.outputStream().use { o -> val b = ByteArray(1 shl 16); while (true) { val k = i.read(b); if (k < 0) break; o.write(b, 0, k); n += k; progress.value = Triple("download", n, total) } } }
+        tmp.renameTo(stockFile(ctx)); sink.line("downloaded $n bytes"); refreshStockNow(ctx)
+    }
+    fun refreshStockNow(ctx: Context) {
+        if (!stockFile(ctx).exists()) { stock.value = null; return }
+        val r = mod(ctx).callAttr("stock_info", stockFile(ctx).path).asMap().mapKeys { it.key.toString() }
+        stock.value = StockInfo(r["size"]!!.toLong(), r["sha256"].toString(), r["known"]!!.toBoolean(), r["ok"]!!.toBoolean(), r["why"].toString())
+    }
 }

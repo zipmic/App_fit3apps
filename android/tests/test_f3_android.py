@@ -2,7 +2,7 @@
 """PC test of f3_android.py with a fake Kotlin socket (a socketpair to the mock watch): proves the adapter speaks the protocol. python3 -I android/tests/test_f3_android.py"""
 import os, sys, socket, threading, tempfile, random, hashlib
 HERE = os.path.dirname(os.path.abspath(__file__)); SRC = os.path.join(HERE, "..", "..", "src"); PY = os.path.join(HERE, "..", "app", "src", "main", "python")
-for d in ("device", "f3x", "firmware"): sys.path.insert(0, os.path.join(SRC, d))
+for d in ("device", "f3x", "firmware", "assets"): sys.path.insert(0, os.path.join(SRC, d))
 sys.path.insert(0, PY)
 import f3_android as A, f3_link as L, f3_flash as F, f3x_install as I
 from mock_watch import Watch
@@ -35,4 +35,22 @@ w.fs["/user/hub/a02.f3x"] = I.TOMBSTONE; A.remove(addr, ad, 2, sink, logs); chec
 random.seed(3); pkg = bytes(random.getrandbits(8) for _ in range(90000)); F.check_package = lambda p: (pkg, hashlib.sha256(pkg).hexdigest())
 A.flash(addr, ad, "x.bin", True, False, sink, logs); check(w.fs[F.OTA_PATH] == pkg and ("read-back", 90000, 90000) in sink.prog and "OTA" not in w.log, "upload and verify through the adapter, no OTA command")
 w.fs["/nand/system/image/a.res"] = b"x" * 10; check(A.pull(addr, ad, ["/nand/system/image/a.res"], tempfile.mkdtemp(), sink, logs) == {"/nand/system/image/a.res": 10}, "pull through the adapter")
+
+# the package built by the adapter from the APK's variants is byte for byte what src/build_firmware.py makes (needs the stock package, arm-none-eabi-gcc, numpy, Pillow, Roboto; skipped without)
+STOCK = os.path.join(HERE, "..", "..", "local", "firmware", "stock-aza3.bin")
+if os.path.isfile(STOCK) and not os.environ.get("F3_SKIP_BUILD_TEST"):
+    import json, subprocess
+    work = tempfile.mkdtemp(); var = os.path.join(work, "variants")
+    subprocess.run([sys.executable, "-I", os.path.join(HERE, "..", "tools", "make_variants.py"), var], check=True, capture_output=True)
+    mj = open(os.path.join(var, "manifest.json")).read(); icon = open(os.path.join(var, "icon.bin"), "rb").read(); info = A.stock_info(STOCK)
+    check(info["ok"] and info["known"] and info["size"] == 18265369, "stock_info recognises the stock package (size, SHA-256, structure)")
+    open(os.path.join(work, "junk.bin"), "wb").write(b"junk" * 1000); bad = A.stock_info(os.path.join(work, "junk.bin")); check(not bad["ok"] and bad["why"], "stock_info refuses a junk file with a reason")
+    for vid, extra in (("pl-en", ["--reply-keyboard", "--kb-lang", "pl,en"]), ("plain", []), ("all", ["--reply-keyboard", "--kb-lang", "all"]), ("en", ["--reply-keyboard", "--kb-lang", "en", "--no-bluetooth-patches"])):
+        ref = os.path.join(work, "ref-%s.bin" % vid); out = os.path.join(work, "out-%s.bin" % vid)
+        subprocess.run([sys.executable, "-I", os.path.join(SRC, "build_firmware.py"), STOCK, ref] + extra, check=True, capture_output=True)
+        sink = Sink(); sha = A.build_package(STOCK, open(os.path.join(var, "loader-%s.bin" % vid), "rb").read(), icon, mj, vid, "--no-bluetooth-patches" not in extra, out, sink)
+        check(open(out, "rb").read() == open(ref, "rb").read() and sha == hashlib.sha256(open(ref, "rb").read()).hexdigest(), "adapter build of variant %s is identical to build_firmware.py %s" % (vid, " ".join(extra)))
+    try: A.build_package(os.path.join(work, "junk.bin"), b"", icon, mj, "plain", True, os.path.join(work, "x.bin"), Sink()); check(False, "a junk stock must fail")
+    except L.Error as e: check("could not be built" in str(e), "building from a junk stock raises L.Error")
+else: print("  (build test skipped: no local/firmware/stock-aza3.bin)")
 print("all %d checks passed" % n)

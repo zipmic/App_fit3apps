@@ -21,6 +21,10 @@ here is a statement about the legal status of AI-generated work.
 **Does not contain:** any Samsung firmware, package or firmware-derived binary; Samsung's fonts or images (the notes describe the formats, `local/` is git-ignored); any code of Musicalista's SDK, loader or
 phone app, or of any other project in the README's credits.
 
+**The Android app** carries only what we wrote: our loader (compiled from `src/watch/`), the app-list icon and the example apps. It never contains the stock package. The package is made on the phone from a file the user provides, and the result stays on the phone. The optional *Download* button fetches the stock package from a third party's repository (`yuriyurin/fit3-flasher`, which has no licence and is not ours) after a dialog that says so; whether that is allowed is between that source and the user, and the safe route is your own copy.
+
+**Taking the package from your own watch:** `src/device/f3_stock.py` asks the watch whether `/user/ota/R390_WEB_FOTA.bin` is still there and can copy it to a file. This is our reading, **not legal advice**: a copy of what is on a device you own, kept by you for your own use, is a different thing from distributing it. It is why we never put the package in the repository or the app. On the author's watch the file was not there ([status.md](status.md)).
+
 **Does contain:** our own code (the code that runs on the watch in `src/watch/`, the tools), our own icon artwork (`src/assets/mkicon.py` draws it), the banner, our photos of the screen, the `.f3x` format
 ([f3x.md](f3x.md)), and notes on how the firmware works with the addresses and function names we found ([details.md](details.md), [symbols.csv](symbols.csv)). The notes are our analysis for interoperability and
 quote no Samsung code. A stock icon or font that is visible in a photo of the watch is still Samsung's.

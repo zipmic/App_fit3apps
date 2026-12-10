@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """f3_android.py: the thin Python side of the Android app. The Bluetooth socket is Kotlin's (BtSocket); this wraps it in the socket interface that f3_link.Link expects and exposes
 one function per operation of the toolkit (the same library calls the command-line tools use). `bt` objects only need: connect(addr, channel), write(bytes), read(max, timeout_ms) -> bytes | None (timeout) | empty (closed), close()."""
-import os, socket
-import f3_link as L, f3_flash as F, f3x_install as I, f3_pull as P, f3x
+import hashlib, json, os, socket
+import f3_link as L, f3_flash as F, f3x_install as I, f3_pull as P, f3x, f3_stock as S, fwd, build_package as B, validate_fwd
 
 
 class AndroidSocket:
@@ -77,3 +77,33 @@ def flash(addr, adapter, path, verify, start, sink, log_dir):
 
 def pull(addr, adapter, paths, out, sink, log_dir):
     return P.pull(connector(addr, adapter), list(paths), out, say=_say(sink), progress=lambda p, d, t: sink.progress(p, d, t))
+
+
+STOCK_SHA256 = "25e692badec82afe111c517c19c5dbdb1d28c8558c2b027143c43f5c8d05998a"      # the package fit3-flasher's page serves; any other R390XXU0AZA3 package may be fine too (check_stock decides)
+
+
+def stock_info(path):
+    """what the phone can tell about a file the user picked: -> {"size", "sha256", "known" (the SHA-256 recorded in docs/howto.md), "ok" (it is an R390XXU0AZA3 package the build accepts), "why"}"""
+    h = hashlib.sha256(); n = 0
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""): h.update(chunk); n += len(chunk)
+    info = {"size": n, "sha256": h.hexdigest(), "known": h.hexdigest() == STOCK_SHA256, "ok": False, "why": ""}
+    try: validate_fwd.validate_data(open(path, "rb").read(), os.path.basename(path), lambda m: None); B.check_stock(fwd.Package.load(path)); info["ok"] = True
+    except Exception as e: info["why"] = str(e) or e.__class__.__name__
+    return info
+
+
+def build_package(stock_path, loader, icon, manifest_json, variant_id, bluetooth_patches, out_path, sink):
+    """patches the user's stock package with our loader, entirely on this device, and validates the result in process -> sha256 hex of `out_path`. Raises L.Error"""
+    m = json.loads(manifest_json); v = next((x for x in m["variants"] if x["id"] == variant_id), None)
+    if v is None: raise L.Error("unknown variant %r" % variant_id)
+    say = lambda t: sink.line(t)
+    say("patching %s with the loader '%s' (%d bytes)%s" % (os.path.basename(stock_path), v["label"], len(loader), "" if bluetooth_patches else ", WITHOUT the Bluetooth patches"))
+    try:
+        B.build(stock_path, out_path, bytes(loader), label=m["label"], icon=bytes(icon), slot=m["window"], bluetooth_patches=bool(bluetooth_patches), validate=False, quiet=True,
+                takeover={"create": v["world_create"], "event": v["world_event"]}, reply_hook={"main": v["reply_page"], "refresh": v["reply_refresh"]} if v["keyboard"] else None)
+    except Exception as e: raise L.Error("the package could not be built: %s" % (e or e.__class__.__name__))
+    data = open(out_path, "rb").read()
+    try: validate_fwd.validate_data(data, os.path.basename(out_path), lambda m: None)
+    except validate_fwd.Invalid as e: raise L.Error("the result did not validate: %s" % e)
+    sha = hashlib.sha256(data).hexdigest(); say("built %d bytes, every checksum and the stock updater checked, sha256 %s" % (len(data), sha)); return sha

@@ -43,7 +43,7 @@ fun App() {
     val ctx = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     var addr by remember { mutableStateOf(prefs(ctx).getString("addr", "") ?: "") }
-    val tabs = listOf("Connection", "Apps", "Firmware", "Pull", "Log")
+    val tabs = listOf("Setup", "Apps", "Debug")
     val busy by Ops.busy.collectAsState(); val status by Ops.status.collectAsState(); val prog by Ops.progress.collectAsState()
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) { tabs.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }) } }
@@ -54,11 +54,14 @@ fun App() {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val ok = ADDR_RE.matches(addr)
             when (tab) {
-                0 -> Connection(addr) { addr = it; prefs(ctx).edit().putString("addr", it).apply() }
+                0 -> Setup(addr, { addr = it; prefs(ctx).edit().putString("addr", it).apply() }, ok, busy)
                 1 -> Apps(addr, ok, busy)
-                2 -> Firmware(addr, ok, busy)
-                3 -> Pull(addr, ok, busy)
-                else -> LogView()
+                else -> {
+                    Connection(addr) { addr = it; prefs(ctx).edit().putString("addr", it).apply() }
+                    HorizontalDivider(); Text("Firmware package (advanced)", style = MaterialTheme.typography.titleMedium); Firmware(addr, ok, busy)
+                    HorizontalDivider(); Text("Pull a file from the watch", style = MaterialTheme.typography.titleMedium); Pull(addr, ok, busy)
+                    HorizontalDivider(); Text("Log", style = MaterialTheme.typography.titleMedium); LogView()
+                }
             }
         }
     }
@@ -91,6 +94,12 @@ fun Apps(addr: String, ok: Boolean, busy: Boolean) {
     slots.forEachIndexed { i, s -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text("slot %2d  %s".format(i, if (s.isEmpty()) "-" else if (s == "free") "free (not an app)" else s), Modifier.weight(1f))
         if (s.isNotEmpty() && s != "free") TextButton({ removing = i }, enabled = ok && !busy) { Text("Remove") } } }
+    val bundled = remember { Ops.bundledApps(ctx) }
+    if (bundled.isNotEmpty()) {
+        HorizontalDivider(); Text("Example apps (built into this app)", style = MaterialTheme.typography.titleSmall)
+        bundled.forEach { (asset, name) -> OutlinedButton({ OpService.run(ctx) { Ops.install(ctx, addr, Ops.readAsset(ctx, asset), name, -1, false) } }, enabled = ok && !busy, modifier = Modifier.fillMaxWidth()) { Text("Install $name") } }
+        HorizontalDivider()
+    }
     OutlinedButton({ pick.launch(arrayOf("*/*")) }, enabled = !busy) { Text("Choose a .f3x file") }
     if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
     picked?.let { (label, data, desc) ->

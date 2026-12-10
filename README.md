@@ -12,8 +12,7 @@
 > [!WARNING]
 > **Unofficial and experimental. Not affiliated with Samsung.** Flashing firmware can leave a watch unusable. Read [docs/legal.md](docs/legal.md) first and keep the stock firmware at hand.
 
-The Galaxy Fit3 has no SDK and no way to install apps. **fit3-toolkit puts your own native apps on it, and patches what the stock firmware does.** You build a firmware package from *your own* stock firmware with one command and flash it from your
-PC over Bluetooth. Nothing of Samsung's is in this repository. The apps look and behave like stock ones: the firmware's own LVGL widgets and fonts, the stock slide animations, the side key, the back gesture.
+The Galaxy Fit3 has no SDK and no way to install apps. **fit3-toolkit puts your own native apps on it, and patches what the stock firmware does.** You build a firmware package from *your own* stock firmware and flash it over Bluetooth, **from an Android phone** (the app walks you through it) or from a PC. Nothing of Samsung's is in this repository or in the app. The apps look and behave like stock ones: the firmware's own LVGL widgets and fonts, the stock slide animations, the side key, the back gesture.
 
 <table width="100%">
   <tr>
@@ -40,9 +39,24 @@ PC over Bluetooth. Nothing of Samsung's is in this repository. The apps look and
 
 Tested on one SM-R390 with firmware **R390XXU0AZA3** only; the build refuses anything else. **Your watch must be on exactly this version** (check: band Settings > About band > Software information, or Galaxy Wearable > Band settings > About band > Software information; details in [docs/howto.md](docs/howto.md#check-your-firmware-version)). What was actually seen on a watch: [docs/status.md](docs/status.md).
 
-## Quick start
+## Quick start: from an Android phone
 
-You need the stock package for R390XXU0AZA3 (keep a copy), `arm-none-eabi-gcc`, Python 3 with numpy and Pillow, and a watch charged to 50 % or more. Flashing and installing apps also need a Bluetooth
+The Android app is the main way to install this. It makes the package on the phone from *your* stock package and our loader, uploads it over Bluetooth and then installs apps.
+
+1. **Install the app.** There is no release yet: build it with `cd android && ./gradlew assembleDebug` (JDK 21, the Android SDK, `arm-none-eabi-gcc`, numpy, Pillow; [docs/howto.md](docs/howto.md#on-android)) and install `android/app/build/outputs/apk/debug/app-debug.apk`.
+2. **Setup tab (the wizard):** *Prepare* (check that the watch is on exactly **R390XXU0AZA3**, give the app your copy of `stock-aza3.bin`) → *Factory reset* the watch (it erases it; the upload needs the setup screen) → *Connect* (pair the watch, test) → *Options* (reply keyboard languages, Bluetooth patches) → *Build* → *Install*.
+3. **Apps tab:** install the example apps with one tap, or any `.f3x` file; remove them again.
+4. **Debug tab:** the address by hand, a ready package from the PC, pulling files, the log.
+
+The app carries only our code: the loader, the icon and the example apps. **The stock package is Samsung's and is never in the app**: you choose your own copy, or tap *Download* for a copy from a third party's repository after a warning ([docs/legal.md](docs/legal.md)).
+
+> [!IMPORTANT]
+> On a watch that has only ever run Samsung's firmware, the first flash needs a **factory reset**. The default package also carries two Bluetooth patches that let *anyone in range* connect to the watch
+> without pairing; the wizard can build the final package without them (installed apps keep working, but you cannot add more without a reset). Both are explained in [docs/howto.md](docs/howto.md).
+
+## For advanced users and agents: the command line
+
+Everything the app does is also a command. You need the stock package for R390XXU0AZA3 (keep a copy), `arm-none-eabi-gcc`, Python 3 with numpy and Pillow, and a watch charged to 50 % or more. Flashing and installing apps from a PC also need a Bluetooth
 adapter: the link uses Python's RFCOMM sockets and was **tried on Linux only** (building, the emulator and the tests need no Bluetooth and no watch). Full steps: [docs/howto.md](docs/howto.md).
 
 **1. Build and flash the hub**
@@ -67,19 +81,16 @@ python3 -I src/device/f3x_install.py list
 python3 -I src/build_firmware.py stock-aza3.bin hub.bin --reply-keyboard --kb-lang pl,en    # the layouts you want, or all; needs Roboto (fc-match) for the font
 ```
 
-**4. Write your own** &nbsp;(start from the smallest complete app, [`counter.c`](src/watch/apps/counter.c); the guide is in [src/watch/apps](src/watch/apps/README.md))
+**4. Write your own app** &nbsp;(start from the smallest complete app, [`counter.c`](src/watch/apps/counter.c); the guide is in [src/watch/apps](src/watch/apps/README.md), the file format in [docs/f3x.md](docs/f3x.md))
 
 ```sh
 cp src/watch/apps/counter.c src/watch/apps/myapp.c       # edit, then build it as in step 2
 ```
 
-> [!IMPORTANT]
-> On a watch that has only ever run Samsung's firmware, the first flash needs a **factory reset**. The default build also carries two Bluetooth patches that let *anyone in range* connect to the watch
-> without pairing; build your final package with `--no-bluetooth-patches` (installed apps keep working, but you cannot add more without flashing again). Both are explained in [docs/howto.md](docs/howto.md).
-
 ## Repository layout
 
 ```text
+android/                  the Android app (Kotlin + the same Python through Chaquopy): wizard, apps, debug
 src/
 ├── build_firmware.py     one command: your stock package -> a package with the hub or an app
 ├── watch/                the code that runs on the watch
@@ -88,7 +99,7 @@ src/
 │   ├── ui.h              shared header: firmware functions, colours, fonts, widgets
 │   └── apps/             demo apps (Tennis Score, Counter, Dice, Mars Production) and the guide to writing your own
 ├── f3x/                  the .f3x app format and its builder
-├── device/               talk to the watch: flash a package, install apps, copy fonts and images off it
+├── device/               talk to the watch: flash a package, install apps, copy fonts and images off it, look for the stock package on it
 ├── firmware/             read, patch, validate and rebuild firmware packages
 ├── emu/                  run functions of the real firmware on the PC; screenshots; most of the tests
 ├── assets/               decoders for fonts, images and language packs; icon generator

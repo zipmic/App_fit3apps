@@ -21,8 +21,8 @@ What it changes (every old byte is checked first; nothing is written when someth
   6. all checksums: main image CRC, ZIP CRCs, component CRC32s, catalogue, sizes, packet and header (via fwd.py). The updater is never touched.
 The result is run through validate_fwd.py. Addresses are those of R390XXU0AZA3 only. No Samsung or third-party bytes are stored in this repository: you bring the stock package."""
 import argparse, os, re, struct, subprocess, sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets"))
+for _d in (os.path.dirname(os.path.abspath(__file__)), os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets")):
+    if os.path.isdir(_d): sys.path.insert(0, _d)           # absent inside an Android APK, where the modules are already importable
 import fwd, lvlang
 
 BASE = 0x2c080000

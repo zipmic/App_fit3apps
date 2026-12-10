@@ -8,12 +8,27 @@ plugins {
 // The Python of the toolkit is NOT copied into the repository twice: this task gathers the few stdlib-only modules the app needs from src/ at build time.
 val repoSrc = rootProject.layout.projectDirectory.dir("../src")
 val stage = tasks.register<Sync>("stageToolkitPython") {
-    from(repoSrc.dir("device")) { include("f3_link.py", "f3_flash.py", "f3x_install.py", "f3_pull.py") }
+    from(repoSrc.dir("device")) { include("f3_link.py", "f3_flash.py", "f3x_install.py", "f3_pull.py", "f3_stock.py") }
     from(repoSrc.dir("f3x")) { include("f3x.py") }
-    from(repoSrc.dir("firmware")) { include("validate_fwd.py") }
+    from(repoSrc.dir("firmware")) { include("validate_fwd.py", "build_package.py", "fwd.py") }
+    from(repoSrc.dir("assets")) { include("lvlang.py") }
     into(layout.buildDirectory.dir("toolkit-python"))
 }
 tasks.configureEach { if (name.contains("PythonSources")) dependsOn(stage) }
+
+// Our loader in a few variants, the icon and the example apps, built from src/ on this machine (needs arm-none-eabi-gcc, numpy, Pillow, Roboto). Nothing of Samsung's. `-PskipVariants` builds an APK
+// without them: the wizard cannot build a package then, and only a ready package can be uploaded (Debug tab).
+val variantsDir = layout.buildDirectory.dir("variants")
+val makeVariants = tasks.register<Exec>("makeVariants") {
+    val tool = rootProject.layout.projectDirectory.file("tools/make_variants.py").asFile
+    inputs.file(tool); inputs.dir(repoSrc.dir("watch")); inputs.dir(repoSrc.dir("assets")); inputs.dir(repoSrc.dir("firmware")); inputs.dir(repoSrc.dir("f3x")); inputs.file(repoSrc.file("build_firmware.py"))
+    outputs.dir(variantsDir)
+    commandLine("python3", "-I", tool.absolutePath, variantsDir.get().asFile.absolutePath)
+}
+if (!providers.gradleProperty("skipVariants").isPresent) {
+    android.sourceSets.getByName("main").assets.srcDir(variantsDir)
+    tasks.configureEach { if (name.startsWith("merge") && name.endsWith("Assets")) dependsOn(makeVariants) }
+}
 
 android {
     namespace = "dev.fit3.toolkit"

@@ -14,6 +14,14 @@ for d in ("watch", "assets", "firmware"): sys.path.insert(0, os.path.join(HERE, 
 import build_loader, gen, mkicon, build_package, fwd, kblang
 
 
+def make_loader(work, window, apps, hub, install, native, kb_ttf=None, kb_langs=("en",)):
+    """compiles the loader (src/watch/hub.c with the chosen apps) for the app-list entry whose window id is `window`; returns (loader bytes, symbols). Needs arm-none-eabi-gcc"""
+    out = os.path.join(work, "loader.bin")
+    syms = build_loader.build(os.path.join(HERE, "watch", "hub.c"), out, quiet=True, defines=["WINDOW_ID=%#x" % window],
+                              include_dirs=[gen.generate(apps, hub, os.path.join(work, "gen"), install, native, kb_ttf, list(kb_langs))])
+    return open(out, "rb").read(), syms
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0]); ap.add_argument("stock"); ap.add_argument("out", nargs="?")
     g = ap.add_mutually_exclusive_group()
@@ -45,13 +53,13 @@ def main():
     if a.reply_keyboard:
         kb_ttf = a.kb_font or subprocess.run(["fc-match", "-f", "%{file}", "Roboto:medium"], capture_output=True, text=True).stdout
         if not kb_ttf or not os.path.isfile(kb_ttf) or "oboto" not in os.path.basename(kb_ttf) and not a.kb_font: sys.exit("--reply-keyboard needs a Roboto TTF with the Polish letters: install Roboto or pass --kb-font")
-    work = tempfile.mkdtemp(prefix="fit3_"); loader = os.path.join(work, "loader.bin")
-    syms = build_loader.build(os.path.join(HERE, "watch", "hub.c"), loader, quiet=True, defines=["WINDOW_ID=%#x" % sl["window"]], include_dirs=[gen.generate(apps, hub, os.path.join(work, "gen"), install, hub and not a.no_native_transitions, kb_ttf, kb_langs)])
+    work = tempfile.mkdtemp(prefix="fit3_")
+    loader, syms = make_loader(work, sl["window"], apps, hub, install, hub and not a.no_native_transitions, kb_ttf, kb_langs)
     label = a.label or ("Application Hub" if hub else {"tennis": "Tennis Score", "counter": "Counter", "dice": "Dice", "mars": "Mars Production"}[apps[0]])
     icon = None if a.no_icon else mkicon.encode(*mkicon.draw("hub" if hub else apps[0]))
-    build_package.build(a.stock, a.out, open(loader, "rb").read(), label=label, icon=icon, slot=sl["window"], languages=a.languages, force_slot=a.force_slot, bluetooth_patches=not a.no_bluetooth_patches,
+    build_package.build(a.stock, a.out, loader, label=label, icon=icon, slot=sl["window"], languages=a.languages, force_slot=a.force_slot, bluetooth_patches=not a.no_bluetooth_patches,
                         takeover={"create": syms["world_create"] | 1, "event": syms["world_event"] | 1}, reply_hook={"main": syms["reply_page"] | 1, "refresh": syms["reply_refresh"] | 1} if kb_ttf else None)
-    size = len(open(loader, "rb").read()); free = build_package.FREE_END - build_package.FREE_START; used = size + (16 + len(icon) + 15 if icon else 0)
+    size = len(loader); free = build_package.FREE_END - build_package.FREE_START; used = size + (16 + len(icon) + 15 if icon else 0)
     print("done:", a.out, "(%s replaces %s)" % ("hub of " + (", ".join(apps) or "installed apps") + (" + installable apps" if install else "") if hub else apps[0], sl["name"]))
     print("free flash: %d of %d bytes used (code and app icons %d, app-list icon %d), %d left" % (used, free, size, used - size, free - used))
 
