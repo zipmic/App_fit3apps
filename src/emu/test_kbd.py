@@ -190,6 +190,20 @@ def main():
     k = open_kb(16, saved=bytes([0, 2, 0, 0])); ok("a saved choice beats the system language", r.lang(k) == "EN", r.lang(k)); e.call(A["obj_del"], k)
     k = open_kb(16, saved=struct.pack("<I", 1)); ok("an old save file (the layout switch only, 4 bytes) follows the system language", r.lang(k) == "PL" and "T9" in r.alltext(k), r.alltext(k)[:3]); e.call(A["obj_del"], k)
     k = open_kb(16, saved=bytes([0, 99, 0, 0])); ok("a damaged save file is ignored", r.lang(k) == "PL", r.lang(k)); e.call(A["obj_del"], k)
+    # ---- the layouts in use (KB_ORDER, which the Android app rewrites in the package it builds): the array is found in the image by its bytes (the build order pl,en,pt,de,fr,tr = 0..5, ended by 0xff)
+    img = open(IMG, "rb").read(); pat = bytes(range(6)) + b"\xff"; at = [i for i in range(len(img) - 7) if img[i:i + 7] == pat and 0x2c080000 + i >= 0x2c1f0000]
+    ok("KB_ORDER is in the image exactly once, in the free flash", len(at) == 1, at)
+    order = 0x2c080000 + at[0]
+    def set_order(*idx): e.write(order, bytes(idx) + b"\xff" * (7 - len(idx)))
+    set_order(1, 4)                                                      # English first (the fallback), then French
+    k = open_kb(16); ok("order [EN, FR]: Polish is not in use, so the system language 16 falls back to the first layout, EN", r.lang(k) == "EN", r.lang(k)); r.click(r.children(k)[1])
+    ok("... a tap switches to FR, the next one back to EN (only the layouts in use)", r.lang(k) == "FR", r.lang(k)); r.click(r.children(k)[1]); ok("... and back to EN", r.lang(k) == "EN", r.lang(k)); e.call(A["obj_del"], k)
+    k = open_kb(22); ok("order [EN, FR]: the system language French selects FR", r.lang(k) == "FR", r.lang(k)); e.call(A["obj_del"], k)
+    k = open_kb(16, saved=bytes([0, 1, 0, 0])); ok("order [EN, FR]: a saved choice of PL (not in use) is dropped, the fallback is EN", r.lang(k) == "EN", r.lang(k)); e.call(A["obj_del"], k)
+    k = open_kb(16, saved=bytes([0, 5, 0, 0])); ok("order [EN, FR]: a saved choice of FR (in use) is kept", r.lang(k) == "FR", r.lang(k)); e.call(A["obj_del"], k)
+    set_order(3)                                                          # one layout: no language button at all
+    k = open_kb(16); tx = r.alltext(k); ok("order [DE]: one layout in use, so there is no language button (no caption of a layout among the texts) and Send is there", "Send" in tx and not {"PL", "EN", "DE", "FR", "PT", "TR"} & set(tx), tx[:6]); e.call(A["obj_del"], k)
+    set_order(0, 1, 2, 3, 4, 5)                                           # restore for the rest
     # ---- the block can be anywhere in RAM: the watch's heap is not the emulator's (a first version accepted only 0x20000000..0x20800000 and showed the error screen on the watch)
     for addr in (0x28000010, 0x2a123450):
         e.uc.mem_map(addr & ~0xfff, 0x1000); e.w32(addr, 0x3159424b); e.w32(addr + 4, 0x77); r.freed.clear()

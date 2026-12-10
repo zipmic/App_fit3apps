@@ -71,12 +71,14 @@ static const char *const ROW_SYM[3] = { "1234567890", "@#$%&-+()/", ".,*\"':;!?"
 #define KB_PUNCT2 "()/+=_"
 
 /* what is saved (4 bytes in /user/kbd.sav): the layout switch and the language the user chose (0 = follow the system); an old file (a 4-byte mode) reads the same */
+static int kb_nactive(void) { int n = 0; while (n < KB_NLANGS && KB_ORDER[n] < KB_NLANGS) n++; return n; }      /* the layouts in use (KB_ORDER, kblang.py) */
+static int kb_pos(int lang) { for (int j = 0; j < kb_nactive(); j++) if (KB_ORDER[j] == lang) return j; return -1; }
 static int kb_system_lang(void) {
-    for (int i = 0; i < KB_NLANGS; i++) for (const u8 *p = KB_LANGS[i].ids; *p != 0xff; p++) if (*p == SYS_LANG) return i;
-    return 0;                                                    /* a language we have no layout for: the first of the build */
+    for (int j = 0; j < kb_nactive(); j++) for (const u8 *p = KB_LANGS[KB_ORDER[j]].ids; *p != 0xff; p++) if (*p == SYS_LANG) return KB_ORDER[j];
+    return KB_ORDER[0];                                          /* a language we have no layout for: the first one in use */
 }
 static void kb_load_mode(Kb *k) {
-    u8 f[4] = { 0, 0, 0, 0 }; if (blob_load(KB_SAVE, f, 4)) { if (f[0] < 2) k->mode = f[0]; if (f[1] <= KB_NLANGS) k->lang_set = f[1]; }
+    u8 f[4] = { 0, 0, 0, 0 }; if (blob_load(KB_SAVE, f, 4)) { if (f[0] < 2) k->mode = f[0]; if (f[1] <= KB_NLANGS && (f[1] == 0 || kb_pos(f[1] - 1) >= 0)) k->lang_set = f[1]; }      /* a saved choice that is no longer in use is dropped */
     k->lang = (u8)(k->lang_set ? k->lang_set - 1 : kb_system_lang());
 }
 static void kb_save_mode(Kb *k) { u8 f[4] = { k->mode, k->lang_set, 0, 0 }; blob_save(KB_SAVE, f, 4); }
@@ -210,8 +212,8 @@ static void kb_head(lv_event_t *e) {
     motor_once(1, 1);
     if (t == k->b_mode) { k->mode = !k->mode; k->layer = 0; k->pending = 0; kb_save_mode(k); kb_modetext(k); kb_autocap(k); kb_build(k); kb_show(k); }
     else if (t == k->b_lang) {                                   /* the language button switches to the next layout of the build */
-        if (KB_NLANGS < 2) return;
-        k->lang = (u8)((k->lang + 1) % KB_NLANGS); k->lang_set = (u8)(k->lang + 1); lv_label_set_text(k->l_lang, KB_L(k)->name); k->layer = 0; k->pending = 0; kb_save_mode(k); kb_autocap(k); kb_build(k); kb_show(k);
+        if (kb_nactive() < 2) return;
+        k->lang = KB_ORDER[(kb_pos(k->lang) + 1) % kb_nactive()]; k->lang_set = (u8)(k->lang + 1); lv_label_set_text(k->l_lang, KB_L(k)->name); k->layer = 0; k->pending = 0; kb_save_mode(k); kb_autocap(k); kb_build(k); kb_show(k);
     }
     else if (t == k->b_send) kb_send(k);
 }
@@ -244,7 +246,7 @@ static lv_obj_t *kb_create(u32 param) {
     /* header: the layout switch on the left, the count in the middle, Send on the right */
     k->b_mode = mk_box(scr, 3, 4, 76, 40, KB_RADIUS + 4, C_BTN_OFF); k->l_mode = mk_text(k->b_mode, 0, (40 - kb_lh(FT_SMALL)) / 2, 76, FT_SMALL, C_WHITE, ALIGN_CENTER, "");
     lv_obj_add_event_cb(k->b_mode, kb_head, 0, k);
-    if (KB_NLANGS > 1) {                                         /* the language of the layout, a button that switches it (only when the build has a choice) */
+    if (kb_nactive() > 1) {                                       /* the language of the layout, a button that switches it (only when the build has a choice) */
         k->b_lang = mk_box(scr, 88, 4, 76, 40, KB_RADIUS + 4, C_BTN_OFF); k->l_lang = mk_text(k->b_lang, 0, (40 - kb_lh(FT_SMALL)) / 2, 76, FT_SMALL, C_WHITE, ALIGN_CENTER, KB_L(k)->name);
         lv_obj_add_event_cb(k->b_lang, kb_head, 0, k);
     }

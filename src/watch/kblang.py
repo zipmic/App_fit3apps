@@ -120,7 +120,11 @@ def header(names):
         out.append("static const u8 KB_IDS_%s[] = { %s, 0xff };" % (n, ", ".join(map(str, ids))))
         items.append("{ %s, KB_IDS_%s, { %s }, %s, { %s }, %d }" % (cstr(cap), n, ", ".join(cstr(r) for r in rows_of(n)), cstr(extra), ", ".join(cstr(g) for g in groups(extra)), 1 if n in TURKISH else 0))
     out.append("static const KbLang KB_LANGS[] = {\n    %s\n};" % ",\n    ".join(items))
-    out.append("#define KB_NLANGS %d" % len(names)); out.append("#endif")
+    out.append("#define KB_NLANGS %d" % len(names))
+    # the layouts in use, by index into KB_LANGS, in the order the language button cycles them (the first is the fallback), ended by 0xff. A build has all of its layouts in use; the Android app
+    # builds the loader with every layout and rewrites this array in the package it makes (volatile: the compiler must not fold it, the bytes are changed after the build)
+    out.append("static const volatile u8 KB_ORDER[KB_NLANGS + 1] __attribute__((used)) = { %s, 0xff };" % ", ".join(map(str, range(len(names)))))
+    out.append("#endif")
     return "\n".join(out) + "\n"
 
 
