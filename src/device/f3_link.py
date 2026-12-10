@@ -73,3 +73,14 @@ def read_raw(link, path, limit=1 << 20, progress=None):
         data += link.read(n, 60); link.read(4, 60)
         if progress: progress(len(data), total)
     link.send("062"); time.sleep(0.1); return data
+
+
+OTA_PATH = "/user/ota/R390_WEB_FOTA.bin"             # where Galaxy Wearable puts the update package; our own flash writes the same file
+
+
+def probe_ota(link, path=OTA_PATH):
+    """read-only question: does `path` exist on the watch, and how big is it? Returns the size or None. Only the header of the export is read, then the
+    caller closes the link: this is exactly how f3_flash.check_size ends when --verify is not used, which is proven on the watch. Nothing is written."""
+    link.drain(); link.send("061" + path + "\0"); h = link.read(5, 15)
+    if h[0] != 0x40: return None
+    return int.from_bytes(h[1:5], "big")

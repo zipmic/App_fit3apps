@@ -67,4 +67,14 @@ check(raises(lambda: I.install(w.connect, j, b"not an f3x"), "not a valid .f3x")
 w = Watch(); w.fs["/nand/system/image/a.res"] = b"hello" * 100; out = []; got = P.pull(w.connect, ["/nand/system/image/a.res", "/nand/system/image/b.res"], tempfile.mkdtemp(), say=out.append)
 check(got == {"/nand/system/image/a.res": 500, "/nand/system/image/b.res": None} and any(l.startswith("MISSING") for l in out), "pull returns what was copied and reports a missing file")
 check(raises(lambda: P.pull(w.connect, ["/user/x"], tempfile.mkdtemp()), "refusing"), "pull refuses a path outside the two read-only folders")
+
+# 6. probe_ota: read-only, header only
+w = Watch(); l0 = w.connect(); check(L.probe_ota(l0) is None and w.log == ["061"], "probe_ota: no file, answered with nothing but one 061"); l0.close()
+w.fs[L.OTA_PATH] = b"x" * 12345; l0 = w.connect(); check(L.probe_ota(l0) == 12345 and w.paths == set(), "probe_ota returns the size and writes nothing"); l0.close()
+w.log.clear(); l0 = w.connect(); check(L.read_raw(l0, L.OTA_PATH, limit=40 << 20) == b"x" * 12345 and set(w.log) == {"061", "062"}, "read_raw of the OTA file uses only 061/062"); l0.close()
+import f3_stock as S
+w = Watch(); out = []; check(S.probe(w.connect, out.append) is None and "no file" in out[0], "f3_stock.probe reports a missing file")
+w.fs[L.OTA_PATH] = b"x" * 5000; out = []; check(S.probe(w.connect, out.append) == 5000 and "NOT the size" in out[0], "f3_stock.probe reports the size and that it is not AZA3")
+w.log.clear(); o = os.path.join(tempfile.mkdtemp(), "s.bin"); sha, why = S.read(w.connect, o, lambda m: None)
+check(open(o, "rb").read() == b"x" * 5000 and sha == hashlib.sha256(b"x" * 5000).hexdigest() and why and set(w.log) <= {"061", "062"}, "f3_stock.read copies the file, keeps an invalid one, writes nothing to the watch")
 print("all %d checks passed" % n_ok)

@@ -11,6 +11,7 @@ Over Bluetooth (RFCOMM, the watch's file service, [docs/protocol.md](../../docs/
 | [`f3_flash.py`](f3_flash.py) | validate a package, upload it, verify it, start the update, in stages | **yes: the firmware package** |
 | [`f3x_install.py`](f3x_install.py) | `list`, `install`, `remove` apps (`.f3x`) | **yes: the 16 app slots** |
 | [`f3_pull.py`](f3_pull.py) | copy fonts and images from `/nand/system/` to the PC (for the emulator and for study) | no |
+| [`f3_stock.py`](f3_stock.py) | ask whether your watch still holds the stock update package (`/user/ota/R390_WEB_FOTA.bin`), optionally copy it | no |
 | [`f3_link.py`](f3_link.py) | the link itself: connect, commands, the file transfer; used by the tools above | (library) |
 | [`mock_watch.py`](mock_watch.py) | a fake watch for the tests, also able to fail mid-transfer | |
 

@@ -46,6 +46,7 @@ Writing your own reply to a notification ([replies.md](replies.md)): **works on 
 
 ## Open
 
+- **Stock package from your own watch.** Tried 2026-12-10 on the author's watch with `f3_stock.py` (read-only, one `061`): `/user/ota/R390_WEB_FOTA.bin` does not exist. That watch had been flashed several times with our packages, so the update most likely removes the file after installing; a watch that was never flashed this way, or one that has downloaded an update through Galaxy Wearable but not installed it, is untested (hypothesis: the file is there until installed). Other file names under `/user/ota/` were not looked for. So this route does not give the stock package for a watch like the author's; the wizard takes a user-supplied file.
 - What replacing each other stock app breaks (Alarm, Timer and Stopwatch may keep state outside their window).
 - Other watches and firmware versions: the build refuses anything but R390XXU0AZA3.
 - Why 2 KB writes after every tap restarted the watch; the apps avoid them (a few bytes, 3 s after a change).
