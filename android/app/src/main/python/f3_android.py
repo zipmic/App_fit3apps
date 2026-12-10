@@ -93,11 +93,18 @@ def stock_info(path):
     return info
 
 
-def build_package(stock_path, loader, icon, manifest_json, variant_id, bluetooth_patches, out_path, sink):
+def build_package(stock_path, loader, icon, manifest_json, variant_id, bluetooth_patches, out_path, sink, languages=None):
     """patches the user's stock package with our loader, entirely on this device, and validates the result in process -> sha256 hex of `out_path`. Raises L.Error"""
     m = json.loads(manifest_json); v = next((x for x in m["variants"] if x["id"] == variant_id), None)
     if v is None: raise L.Error("unknown variant %r" % variant_id)
     say = lambda t: sink.line(t)
+    loader = bytearray(loader)
+    if v["keyboard"]:                           # the layouts in use, in the order the language button cycles them (the first is the fallback): KB_ORDER of the loader, ended by 0xff
+        ids = list(v["layouts"]); chosen = [str(x) for x in (languages if languages is not None else ids)]
+        if not chosen or any(c not in ids for c in chosen) or len(set(chosen)) != len(chosen): raise L.Error("the keyboard layouts must be one or more of %s, each once" % ", ".join(ids))
+        order = bytes(ids.index(c) for c in chosen) + b"\xff" * (len(ids) + 1 - len(chosen)); at = v["kb_order"]
+        if bytes(loader[at:at + len(ids)]) != bytes(range(len(ids))): raise L.Error("the loader does not hold the language table where the manifest says")
+        loader[at:at + len(order)] = order; say("reply keyboard languages: %s" % ", ".join(chosen))
     say("patching %s with the loader '%s' (%d bytes)%s" % (os.path.basename(stock_path), v["label"], len(loader), "" if bluetooth_patches else ", WITHOUT the Bluetooth patches"))
     try:
         B.build(stock_path, out_path, bytes(loader), label=m["label"], icon=bytes(icon), slot=m["window"], bluetooth_patches=bool(bluetooth_patches), validate=False, quiet=True,

@@ -10,143 +10,190 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 private fun phoneBattery(ctx: Context) = (ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-private val STEPS = listOf("Prepare", "Factory reset", "Connect", "Options", "Build", "Install", "Done")
+private val STEPS = listOf("Prepare", "Reset", "Connect", "Options", "Build", "Install", "Done")
+private val small @Composable get() = MaterialTheme.typography.bodySmall
+private val muted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+
+/** The choices of the options step, kept on the phone */
+private class Options(private val sp: android.content.SharedPreferences) {
+    var keyboard by mutableStateOf(sp.getBoolean("keyboard", true)); var patches by mutableStateOf(sp.getBoolean("patches", true)); var verify by mutableStateOf(sp.getBoolean("verify", true))
+    var langs by mutableStateOf((sp.getString("langs", "en") ?: "en").split(",").filter { it.isNotEmpty() })      // in the order the watch cycles them; the first is the fallback
+    fun save() { sp.edit().putBoolean("keyboard", keyboard).putBoolean("patches", patches).putBoolean("verify", verify).putString("langs", langs.joinToString(",")).apply() }
+    var prep by mutableStateOf(sp.getInt("prep", 0))                      // the three boxes of the first step, as bits
+    fun prepSet(bit: Int, on: Boolean) { prep = if (on) prep or bit else prep and bit.inv(); sp.edit().putInt("prep", prep).apply() }
+    val variant get() = if (keyboard) "keyboard" else "plain"
+}
 
 /** The first tab: from a watch on stock firmware to the hub, one step at a time. The step and the choices are kept on the phone, so the wizard can be left and resumed. */
 @Composable
-fun Setup(addr: String, setAddr: (String) -> Unit, ok: Boolean, busy: Boolean) {
+fun ColumnScope.Setup(addr: String, setAddr: (String) -> Unit, ok: Boolean, busy: Boolean) {
     val ctx = LocalContext.current
-    val sp = remember { ctx.getSharedPreferences("fit3", Context.MODE_PRIVATE) }
+    val sp = remember { ctx.getSharedPreferences("fit3", Context.MODE_PRIVATE) }; val opt = remember { Options(sp) }
     var step by remember { mutableIntStateOf(sp.getInt("step", 0).coerceIn(0, STEPS.lastIndex)) }
     fun go(n: Int) { step = n.coerceIn(0, STEPS.lastIndex); sp.edit().putInt("step", step).apply() }
-    var variant by remember { mutableStateOf(sp.getString("variant", "pl-en") ?: "pl-en") }
-    var patches by remember { mutableStateOf(sp.getBoolean("patches", true)) }
     var tested by remember { mutableStateOf(sp.getString("tested", "") == addr && addr.isNotEmpty()) }
-    val stock by Ops.stock.collectAsState(); val built by Ops.built.collectAsState(); val variants = remember { Ops.variants(ctx) }
+    val stock by Ops.stock.collectAsState(); val built by Ops.built.collectAsState(); val manifest = remember { Ops.manifest(ctx) }
     LaunchedEffect(Unit) { if (Ops.stock.value == null && Ops.stockFile(ctx).exists()) OpService.run(ctx) { Ops.refreshStock(ctx) } }
 
-    Text("Step ${step + 1} of ${STEPS.size}: ${STEPS[step]}", style = MaterialTheme.typography.titleMedium)
-    LinearProgressIndicator(progress = { (step + 1f) / STEPS.size }, Modifier.fillMaxWidth())
     var canNext = true
-    when (step) {
-        0 -> canNext = StepPrepare(stock, busy)
-        1 -> canNext = StepReset()
-        2 -> canNext = StepConnect(addr, setAddr, ok, busy, tested) { tested = true; sp.edit().putString("tested", addr).apply() }
-        3 -> canNext = StepOptions(variants, variant, { variant = it; sp.edit().putString("variant", it).apply() }, patches) { patches = it; sp.edit().putBoolean("patches", it).apply() }
-        4 -> canNext = StepBuild(variants, variant, patches, built, stock, busy)
-        5 -> canNext = StepInstall(addr, ok, busy, built)
-        else -> StepDone(patches, { go(3) })
+    Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Stepper(STEPS, step) }
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        when (step) {
+            0 -> canNext = StepPrepare(stock, busy, opt)
+            1 -> canNext = StepReset()
+            2 -> canNext = StepConnect(addr, setAddr, ok, busy, tested) { tested = true; sp.edit().putString("tested", addr).apply() }
+            3 -> canNext = StepOptions(manifest, opt)
+            4 -> canNext = StepBuild(manifest, opt, built, stock, busy)
+            5 -> canNext = StepInstall(addr, ok, busy, built, opt)
+            else -> StepDone(opt.patches) { go(3) }
+        }
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        TextButton({ go(step - 1) }, enabled = step > 0 && !busy) { Text("Back") }
-        if (step < STEPS.lastIndex) Button({ go(step + 1) }, enabled = canNext && !busy) { Text("Next") }
-        else TextButton({ go(0) }) { Text("Start over") }
+    HorizontalDivider()
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        SecondaryButton({ go(step - 1) }, Modifier.weight(1f), enabled = step > 0 && !busy) { Text("Back") }
+        if (step < STEPS.lastIndex) PrimaryButton({ go(step + 1) }, Modifier.weight(1f), enabled = canNext && !busy) { Text("Next") }
+        else PrimaryButton({ go(0) }, Modifier.weight(1f)) { Text("Start over") }
     }
 }
 
 @Composable
-private fun StepPrepare(stock: StockInfo?, busy: Boolean): Boolean {
+private fun StepPrepare(stock: StockInfo?, busy: Boolean, opt: Options): Boolean {
     val ctx = LocalContext.current; var consent by remember { mutableStateOf(false) }
-    Text("What you need before you start:")
-    Text("• A Galaxy Fit3 on firmware R390XXU0AZA3 exactly (on the watch: Settings → About band → Software information). Other versions are not supported and the build refuses them.\n" +
-        "• The watch charged to 50 % or more, and this phone to 30 % or more.\n• Samsung's Galaxy Wearable app closed on the phone (the watch talks to one app at a time).\n" +
-        "• The stock package stock-aza3.bin. It is Samsung's and is not in this app: you bring your own copy. Keep it afterwards, it is your way back.", style = MaterialTheme.typography.bodyMedium)
+    Text("Tick each one when it is true:", style = MaterialTheme.typography.bodyLarge)
+    CheckRow(opt.prep and 1 != 0, { opt.prepSet(1, it) }) { Text("The watch runs firmware R390XXU0AZA3, exactly. Check it here:", style = MaterialTheme.typography.bodyMedium); MenuPath("Settings", "About band", "Software information") }
+    CheckRow(opt.prep and 2 != 0, { opt.prepSet(2, it) }) { Text("The watch is at 50 % or more, the phone at 30 % or more.", style = MaterialTheme.typography.bodyMedium) }
+    CheckRow(opt.prep and 4 != 0, { opt.prepSet(4, it) }) { Text("Galaxy Wearable is closed.", style = MaterialTheme.typography.bodyMedium) }
+    HorizontalDivider()
+    Text("Stock package", style = MaterialTheme.typography.titleMedium)
+    Text("Samsung's stock-aza3.bin. It stays on this phone and is not part of this app. Keep a copy: it is your way back.", style = small, color = muted)
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
         OpService.run(ctx) { Ops.guard("Copy the stock package") { ctx.contentResolver.openInputStream(uri)!!.use { i -> Ops.stockFile(ctx).outputStream().use { i.copyTo(it) } }; Ops.refreshStockNow(ctx) } }
     }
-    OutlinedButton({ pick.launch(arrayOf("*/*")) }, enabled = !busy) { Text("Choose stock-aza3.bin") }
-    OutlinedButton({ consent = true }, enabled = !busy) { Text("Download it instead…") }
+    PrimaryButton({ pick.launch(arrayOf("*/*")) }, enabled = !busy) { Text("Choose the file") }
+    TextButton({ consent = true }, Modifier.fillMaxWidth(), enabled = !busy) { Text("or download it from a third party…") }
     stock?.let {
-        Text(if (it.ok) "✔ R390XXU0AZA3 package, ${it.size} bytes" + (if (it.known) ", the SHA-256 is the one recorded in the docs" else ", another copy than the documented one, but its structure and checksums are right")
-            else "✘ Not usable: ${it.why}", color = if (it.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-        Text("sha256 ${it.sha256}", style = MaterialTheme.typography.labelSmall)
+        if (it.ok) Notice(Tone.Good, "R390XXU0AZA3 package, ${it.size / 1_000_000.0} MB".replace(Regex("(\\.\\d)\\d+"), "$1")) {
+            Text(if (it.known) "Matches the SHA-256 recorded in the docs." else "A different copy than the documented one; structure and checksums are right.", style = small)
+            Text(it.sha256, style = MaterialTheme.typography.labelSmall) }
+        else Notice(Tone.Warn, "Not usable") { Text(it.why, style = small) }
     }
     if (consent) AlertDialog({ consent = false }, title = { Text("Download from a third party?") },
-        text = { Text("The stock package is Samsung's. It will be downloaded from the repository of the fit3-flasher project (github.com/yuriyurin/fit3-flasher), which is not ours and has no licence. " +
-            "Nothing is sent about you, but GitHub sees the request. Prefer your own copy if you have one. The file is checked afterwards (structure, checksums, version).") },
+        text = { Text("The file comes from the fit3-flasher project on GitHub, which is not ours and has no licence. GitHub sees the request. Prefer your own copy. The file is checked afterwards.") },
         confirmButton = { TextButton({ consent = false; OpService.run(ctx) { Ops.downloadStock(ctx) } }) { Text("Download") } }, dismissButton = { TextButton({ consent = false }) { Text("Cancel") } })
-    return stock?.ok == true
+    return stock?.ok == true && opt.prep == 7
 }
 
 @Composable
 private fun StepReset(): Boolean {
     var sure by remember { mutableStateOf(false) }
-    Text("A watch that has only run Samsung's firmware accepts our upload only on its setup screen, the one it shows after a factory reset.")
-    Text("⚠ A factory reset ERASES everything on the watch (watch faces, settings, data). Afterwards you pair it with the phone again, as a new watch.", color = MaterialTheme.colorScheme.error)
-    Text("On the watch: Settings → General → Reset (the exact name depends on the version), confirm, wait until it restarts and shows the welcome / language screen. " +
-        "Leave it on that screen. If the watch already runs this toolkit's firmware (it has the hub), you can skip the reset: tick the box below.", style = MaterialTheme.typography.bodyMedium)
-    Row { Checkbox(sure, { sure = it }); Text("The watch is on its setup screen (or already runs the toolkit's firmware).", Modifier.padding(top = 12.dp)) }
+    Notice(Tone.Warn, "A factory reset erases the watch") { Text("Watch faces, settings and data are lost. You pair the watch again afterwards.", style = MaterialTheme.typography.bodyMedium) }
+    Text("A watch on Samsung's firmware accepts our upload only on its setup screen, the one after a reset.", style = MaterialTheme.typography.bodyMedium)
+    Bullet("On the watch, open:") { MenuPath("Settings", "General", "Reset"); Text("The name may differ by version.", style = small, color = muted) }
+    Bullet("Confirm, wait for the restart and leave it on the welcome screen.")
+    CheckRow(sure, { sure = it }) { Text("The watch is on its setup screen, or already runs this toolkit.", style = MaterialTheme.typography.bodyMedium) }
     return sure
 }
 
 @SuppressLint("MissingPermission")
 @Composable
 private fun StepConnect(addr: String, setAddr: (String) -> Unit, ok: Boolean, busy: Boolean, tested: Boolean, onTested: () -> Unit): Boolean {
-    val ctx = LocalContext.current; var refresh by remember { mutableIntStateOf(0) }
-    val bonded = remember(refresh) { try { (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bondedDevices?.toList() ?: emptyList() } catch (_: SecurityException) { emptyList() } }
+    val ctx = LocalContext.current
     val status by Ops.status.collectAsState()
-    Text("Pair the watch with this phone first (the upload needs it). Open the Bluetooth settings, pair \"Galaxy Fit3 …\" from the list of nearby devices, come back and tap Refresh. Do not connect it in Galaxy Wearable.")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton({ ctx.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) { Text("Bluetooth settings") }
-        OutlinedButton({ refresh++ }) { Text("Refresh") }
-    }
-    val fits = bonded.filter { (it.name ?: "").contains("Fit3", true) }
-    (if (fits.isNotEmpty()) fits else bonded).forEach { d -> if (d.address == addr) Button({ setAddr(d.address) }, Modifier.fillMaxWidth()) { Text("✔ ${d.name ?: "?"}") } else OutlinedButton({ setAddr(d.address) }, Modifier.fillMaxWidth()) { Text(d.name ?: d.address) } }
-    if (bonded.isEmpty()) Text("No paired devices yet.", style = MaterialTheme.typography.bodySmall)
-    Text("The address stays on this phone. Another address can be typed in the Debug tab.", style = MaterialTheme.typography.bodySmall)
-    Button({ OpService.run(ctx) { Ops.listSlots(ctx, addr); onTested() } }, enabled = ok && !busy) { Text("Test the connection (read only)") }
-    if (tested) Text("✔ The watch answered.", color = MaterialTheme.colorScheme.primary) else if (status.contains("failed")) Text(status, color = MaterialTheme.colorScheme.error)
+    Text("Pair the watch in Android's Bluetooth settings (not in Galaxy Wearable). The upload needs it.", style = MaterialTheme.typography.bodyLarge)
+    SecondaryButton({ ctx.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) { Text("Open Bluetooth settings", maxLines = 1) }
+    DevicePicker(addr, setAddr)
+    HorizontalDivider()
+    PrimaryButton({ OpService.run(ctx) { Ops.listSlots(ctx, addr); onTested() } }, enabled = ok && !busy) { Text("Test the connection") }
+    Text("Reads only. The address stays on this phone.", style = small, color = muted)
+    if (tested) Notice(Tone.Good, "The watch answered") else if (status.contains("failed")) Notice(Tone.Warn, "No answer") { Text("Is it on the setup screen, paired, with Galaxy Wearable closed? Details in Debug → Log.", style = small) }
     return ok && tested
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StepOptions(variants: List<Variant>?, variant: String, setVariant: (String) -> Unit, patches: Boolean, setPatches: (Boolean) -> Unit): Boolean {
-    if (variants == null) { Text("This APK was built without the loaders (-PskipVariants): it cannot build a package. Upload a ready package in the Debug tab.", color = MaterialTheme.colorScheme.error); return false }
-    Text("Reply keyboard (typing replies to notifications on the watch). More layouts use more of the watch's free flash:")
-    variants.forEach { v -> Row { RadioButton(v.id == variant, { setVariant(v.id) }); Column(Modifier.padding(top = 4.dp)) { Text(v.label); Text("${v.size} B of code, ${v.freeUsed * 100 / v.free} % of the free flash in total", style = MaterialTheme.typography.labelSmall) } } }
+private fun StepOptions(manifest: Manifest?, opt: Options): Boolean {
+    if (manifest == null) { Notice(Tone.Warn, "No loaders in this app") { Text("Built with -PskipVariants: it cannot build a package. Upload a ready one in Debug.", style = small) }; return false }
+    val kb = manifest.variant("keyboard"); val plain = manifest.variant("plain"); val v = if (opt.keyboard) kb else plain
+    SwitchRow("Reply keyboard", opt.keyboard, { opt.keyboard = it; opt.save() }, "Write replies to notifications on the watch.")
+    if (opt.keyboard) {
+        var pick by remember { mutableStateOf(false) }
+        val chosenNames = opt.langs.mapNotNull { id -> kb.languages.firstOrNull { it.id == id }?.name }.joinToString(", ")      // in the order picked: the first is the fallback
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
+            Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text("Languages (${opt.langs.size} of ${kb.languages.size})", style = MaterialTheme.typography.labelMedium); Text(chosenNames.ifEmpty { "None chosen" }, style = MaterialTheme.typography.titleSmall, maxLines = 2) }
+                TextButton({ pick = true }, Modifier.heightIn(min = 48.dp)) { Text("Change") }
+            }
+        }
+        if (pick) AlertDialog({ pick = false }, title = { Text("Reply keyboard languages") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    kb.languages.forEach { l -> val on = l.id in opt.langs; FilterChip(on, { opt.langs = if (on) opt.langs - l.id else opt.langs + l.id; opt.save() }, label = { Text(l.name) },
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primaryContainer, selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer)) }
+                }
+                Text("The first one you pick is the fallback when the watch's language has no layout.", style = small, color = muted)
+            } },
+            confirmButton = { TextButton({ pick = false }) { Text("Done") } },
+            dismissButton = { Row { TextButton({ opt.langs = kb.languages.map { it.id }; opt.save() }) { Text("All") }; TextButton({ opt.langs = emptyList(); opt.save() }) { Text("None") } } })
+        if (opt.langs.isEmpty()) Text("Pick at least one language.", style = small, color = MaterialTheme.colorScheme.error)
+        else Text("The watch follows its system language. Fallback: ${kb.languages.first { it.id == opt.langs.first() }.name}.", style = small, color = muted)
+    }
     HorizontalDivider()
-    Row { Switch(patches, setPatches); Text("  Bluetooth patches", Modifier.padding(start = 8.dp, top = 12.dp)) }
-    Text(if (patches) "On (needed): without them nobody, you included, can install apps or flash again from a phone or PC. The price: the watch's serial service is open to anyone in Bluetooth range."
-         else "Off: the watch's Bluetooth behaves like stock; installing apps from the phone then needs another factory reset. Use this only for the final package.", style = MaterialTheme.typography.bodySmall)
-    Text("The entry replaced in the app list is World Clock, the one verified on a watch.", style = MaterialTheme.typography.bodySmall)
-    return true
+    SwitchRow("Bluetooth patches", opt.patches, { opt.patches = it; opt.save() },
+        if (opt.patches) "Needed to install apps from a phone or PC. Anyone in Bluetooth range can reach the watch." else "Off: stock Bluetooth. Installing apps later needs another factory reset.")
+    HorizontalDivider()
+    Text("Flash used: ${v.freeUsed / 1000} of ${v.free / 1000} kB", style = small, color = muted)
+    LinearProgressIndicator(progress = { v.freeUsed.toFloat() / v.free }, Modifier.fillMaxWidth())
+    return !opt.keyboard || opt.langs.isNotEmpty()
+}
+
+/** the layouts of the picked languages, each once, in the order of the first pick (the first is the fallback) */
+private fun layouts(m: Manifest?, picked: List<String>): List<String> {
+    val all = m?.variant("keyboard")?.languages ?: return emptyList()
+    return picked.mapNotNull { id -> all.firstOrNull { it.id == id }?.layout }.distinct()
 }
 
 @Composable
-private fun StepBuild(variants: List<Variant>?, variant: String, patches: Boolean, built: String?, stock: StockInfo?, busy: Boolean): Boolean {
-    val ctx = LocalContext.current; val log by Ops.log.collectAsState()
+private fun StepBuild(manifest: Manifest?, opt: Options, built: String?, stock: StockInfo?, busy: Boolean): Boolean {
+    val ctx = LocalContext.current
     LaunchedEffect(Unit) { if (Ops.built.value == null && Ops.packageFile(ctx).exists()) Ops.built.value = try { Ops.checkPackage(ctx, Ops.packageFile(ctx).path) } catch (_: Exception) { null } }
-    Text("The package is made here on the phone: your stock file plus our loader (${variants?.firstOrNull { it.id == variant }?.label ?: variant}${if (patches) "" else ", without Bluetooth patches"}). It takes a minute or two.")
-    Button({ OpService.run(ctx) { Ops.buildPackage(ctx, variant, patches) } }, enabled = stock?.ok == true && variants != null && !busy) { Text(if (built == null) "Build the package" else "Build again") }
-    if (built != null) {
-        Text("✔ Built and checked (every checksum, the stock updater, the version).", color = MaterialTheme.colorScheme.primary)
-        Text("sha256 $built\n${Ops.packageFile(ctx).length()} bytes", style = MaterialTheme.typography.labelSmall)
-    } else log.takeLast(3).forEach { Text(it, style = MaterialTheme.typography.labelSmall) }
+    val names = manifest?.variant("keyboard")?.let { k -> opt.langs.mapNotNull { id -> k.languages.firstOrNull { it.id == id }?.name } }?.joinToString(", ")
+    Text("Your stock file plus our loader, patched on this phone.", style = MaterialTheme.typography.bodyLarge)
+    Bullet(if (opt.keyboard) "Reply keyboard: $names" else "No reply keyboard")
+    Bullet(if (opt.patches) "Bluetooth patches on" else "Bluetooth patches off")
+    PrimaryButton({ OpService.run(ctx) { Ops.buildPackage(ctx, opt.variant, opt.patches, if (opt.keyboard) layouts(manifest, opt.langs) else null) } }, enabled = stock?.ok == true && manifest != null && !busy) { Text(if (built == null) "Build the package" else "Build again") }
+    if (built != null) Notice(Tone.Good, "Built and checked") {
+        Text("Every checksum, the stock updater and the version are right.", style = small)
+        Text("${Ops.packageFile(ctx).length() / 1000} kB · $built", style = MaterialTheme.typography.labelSmall) }
     return built != null
 }
 
 @Composable
-private fun StepInstall(addr: String, ok: Boolean, busy: Boolean, built: String?): Boolean {
+private fun StepInstall(addr: String, ok: Boolean, busy: Boolean, built: String?, opt: Options): Boolean {
     val ctx = LocalContext.current; var s by remember { mutableIntStateOf(0) }; var typed by remember { mutableStateOf("") }
     val path = Ops.packageFile(ctx).path
-    Text("1. Upload and compare: copies the package to the watch, reads it all back and compares every byte. Nothing is installed yet. Takes about as long as the upload (several minutes).")
-    Button({ OpService.run(ctx) { Ops.flash(ctx, addr, path, true, false) } }, enabled = ok && built != null && !busy) { Text("Upload and compare (installs nothing)") }
-    Text("2. Install: uploads, compares and then starts the update. It cannot be cancelled. Keep the phone next to the watch.")
-    Button({ s = 1 }, enabled = ok && built != null && !busy, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Install…") }
-    Text("After it starts the watch restarts several times. Do not touch it for several minutes, until it shows the setup screen or its watch face.", style = MaterialTheme.typography.bodySmall)
+    Text("Uploads the package, then starts the update. It cannot be cancelled.", style = MaterialTheme.typography.bodyLarge)
+    SwitchRow("Read back and compare", opt.verify, { opt.verify = it; opt.save() }, if (opt.verify) "Checks every byte on the watch before installing. Takes about as long again." else "Skipped: installs after the upload's own checks only.")
+    DangerButton({ s = 1 }, enabled = ok && built != null && !busy) { Text("Install") }
+    Notice(Tone.Info, "Do not touch the watch afterwards") { Text("It restarts several times. Wait until it shows the setup screen or a watch face.", style = small) }
     if (s == 1) AlertDialog({ s = 0 }, title = { Text("Start the update?") },
-        text = { Text("Phone battery ${phoneBattery(ctx)} %. The watch must be at 50 % or more (it cannot be read from here). The update cannot be cancelled and takes several minutes; do not switch the watch off. Everything on the watch was erased by the reset already; this installs the new firmware.") },
+        text = { Text("The watch must be at 50 % or more (the phone is at ${phoneBattery(ctx)} %). It takes several minutes and cannot be cancelled.") },
         confirmButton = { TextButton({ s = 2; typed = "" }) { Text("Continue") } }, dismissButton = { TextButton({ s = 0 }) { Text("Cancel") } })
     if (s == 2) AlertDialog({ s = 0 }, title = { Text("Type FLASH to confirm") }, text = { OutlinedTextField(typed, { typed = it }, singleLine = true) },
-        confirmButton = { TextButton({ s = 0; OpService.run(ctx) { Ops.flash(ctx, addr, path, true, true) } }, enabled = typed.trim() == "FLASH" && phoneBattery(ctx) >= 30) { Text("Flash") } },
+        confirmButton = { TextButton({ s = 0; OpService.run(ctx) { Ops.flash(ctx, addr, path, opt.verify, true) } }, enabled = typed.trim() == "FLASH" && phoneBattery(ctx) >= 30) { Text("Flash") } },
         dismissButton = { TextButton({ s = 0 }) { Text("Cancel") } })
     val status by Ops.status.collectAsState()
     return status.startsWith("Flash: done")
@@ -154,13 +201,45 @@ private fun StepInstall(addr: String, ok: Boolean, busy: Boolean, built: String?
 
 @Composable
 private fun StepDone(patches: Boolean, buildWithout: () -> Unit) {
-    Text("Done when the watch is back. Then:", style = MaterialTheme.typography.titleSmall)
-    Text("• Open the app list on the watch: World Clock is now \"Application Hub\".\n• Pair the watch with the phone again in Galaxy Wearable if you want Samsung's app (close it before using this one).\n• Go to the Apps tab to install apps.", style = MaterialTheme.typography.bodyMedium)
+    Notice(Tone.Good, "When the watch is back, you are done") { Text("World Clock in the app list is now the Application Hub.", style = MaterialTheme.typography.bodyMedium) }
+    Bullet("Install apps in the Apps tab.")
+    Bullet("To use Samsung's app again, pair the watch in Galaxy Wearable. Close it before using this one.")
     if (patches) {
         HorizontalDivider()
-        Text("Closing the door (optional)", style = MaterialTheme.typography.titleSmall)
-        Text("The Bluetooth patches leave the watch's serial service open to anyone in range. If you do not need to install more apps, build the package again without them (step 4, switch off) and install it. " +
-            "Then installing apps from the phone needs another factory reset.", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(buildWithout) { Text("Back to the options") }
+        Text("Close the door (optional)", style = MaterialTheme.typography.titleSmall)
+        Text("The Bluetooth patches leave the watch open to anyone in range. Build again with them off once you no longer need to install apps. Installing later then needs a factory reset.", style = small, color = muted)
+        SecondaryButton(buildWithout) { Text("Change the options") }
     }
+}
+
+/**
+ * The chosen watch as one row with a Change button; the paired devices are in a dialog (the ones named like a Galaxy Fit first, the rest under their own heading), so the list never pushes the
+ * next button off the screen. The one Fit is chosen when nothing is chosen yet.
+ */
+@SuppressLint("MissingPermission")
+@Composable
+fun DevicePicker(addr: String, set: (String) -> Unit) {
+    val ctx = LocalContext.current; var open by remember { mutableStateOf(false) }; var refresh by remember { mutableIntStateOf(0) }
+    val bonded = remember(refresh, open) { try { (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bondedDevices?.toList() ?: emptyList() } catch (_: SecurityException) { emptyList() } }
+    val (fits, others) = bonded.sortedBy { (it.name ?: it.address).lowercase() }.partition { Regex("galaxy\\s*fit|fit\\s*3", RegexOption.IGNORE_CASE).containsMatchIn(it.name ?: "") }
+    LaunchedEffect(bonded.size) { if (addr.isEmpty() && fits.size == 1) set(fits[0].address) }
+    val chosen = bonded.firstOrNull { it.address == addr }
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
+        Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Text("Watch", style = MaterialTheme.typography.labelMedium); Text(chosen?.name ?: if (addr.isEmpty()) "None chosen" else addr, style = MaterialTheme.typography.titleSmall, maxLines = 1) }
+            TextButton({ open = true }, Modifier.heightIn(min = 48.dp)) { Text("Change") }
+        }
+    }
+    if (open) AlertDialog({ open = false }, title = { Text("Paired devices") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                @Composable fun entry(d: android.bluetooth.BluetoothDevice) = Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).selectable(d.address == addr, role = Role.RadioButton, onClick = { set(d.address); open = false }), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RadioButton(d.address == addr, null); Text(d.name ?: d.address, style = MaterialTheme.typography.bodyLarge) }
+                if (bonded.isEmpty()) Text("No paired devices yet.", style = small, color = muted)
+                else if (fits.isEmpty()) Text("No paired Galaxy Fit found. Pair the watch, then tap Refresh.", style = small, color = muted)
+                fits.forEach { entry(it) }
+                if (others.isNotEmpty()) { Text("Other paired devices", style = MaterialTheme.typography.labelLarge, color = muted, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)); others.forEach { entry(it) } }
+            }
+        },
+        confirmButton = { TextButton({ open = false }) { Text("Close") } }, dismissButton = { TextButton({ refresh++ }) { Text("Refresh") } })
 }

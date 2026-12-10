@@ -44,7 +44,8 @@ Writing your own reply to a notification ([replies.md](replies.md)): **works on 
 | Decoders for fonts, image packs, language packs (`src/assets`); Ghidra pipeline (`src/re`) | PC (15,478 functions decompiled) |
 | Unicorn harness and tests (`src/emu`) | PC: LVGL structures, tennis, hub, host window, installed apps, Mars, icons, all 11 slots; PC on Windows 11 with the native Python too (2026-11-22, a second user testing their own apps) |
 | The emulator's pictures of rounded cards that have children (serve dot, divider, some rows) are wrong; the watch draws them correctly | known limit: judge the look on the watch |
-| Package built by the adapter on the PC | PC: identical to `build_firmware.py` for four variants (`android/tests`) |
+| Reply keyboard `KB_ORDER` (layouts in use, rewritten by the app) | emulator: `src/emu/test_kbd.py` (order, fallback, saved choice dropped, one layout). **Not tried on a watch** |
+| Package built by the adapter on the PC | PC: identical to `build_firmware.py` for the plain and the all-layouts loader; a language subset differs from it only in `KB_ORDER` (`android/tests`) |
 
 ## Open
 

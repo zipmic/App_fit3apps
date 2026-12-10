@@ -12,12 +12,26 @@ for d in ("", "watch", "assets", "firmware", "f3x"): sys.path.insert(0, os.path.
 import build_firmware, build_package, mkicon, kblang, build_f3x
 
 WINDOW = 0x2b                                           # World Clock: the one entry verified on a watch
-VARIANTS = [                                            # id, label, keyboard layouts (None = no reply keyboard)
-    ("plain", "No reply keyboard", None),
-    ("en", "Reply keyboard: English", ["en"]),
-    ("pl-en", "Reply keyboard: Polish and English", ["pl", "en"]),
-    ("all", "Reply keyboard: all %d layouts" % len(kblang.LANGS), list(kblang.LANGS)),
-]
+# the loader has two forms: without the reply keyboard, and with every layout. The phone chooses the layouts in use by rewriting KB_ORDER (src/watch/kblang.py) in the package it builds, so any
+# subset, in any order, costs nothing extra; the first layout of the order is the fallback. The unused layouts stay in the flash (about 28 kB more than English alone, 42 of 62 kB in all).
+VARIANTS = [("plain", "No reply keyboard", None), ("keyboard", "Reply keyboard", list(kblang.LANGS))]
+# What the user picks: one entry per language, alphabetically. Several languages share a layout (the layout covers the system languages listed in kblang.LANGS), so a pick is mapped to its layout
+# and the layouts go into KB_ORDER (in the order of the first pick of each).
+DISPLAY = {"sq": "Albanian", "az": "Azerbaijani", "eu": "Basque", "bs": "Bosnian", "ca": "Catalan", "hr": "Croatian", "cs": "Czech", "da": "Danish", "nl": "Dutch", "en": "English", "et": "Estonian",
+           "tl": "Filipino", "fi": "Finnish", "fr": "French", "gl": "Galician", "de": "German", "hu": "Hungarian", "is": "Icelandic", "in": "Indonesian", "ga": "Irish", "it": "Italian", "lv": "Latvian",
+           "lt": "Lithuanian", "ms": "Malay", "nb": "Norwegian", "pl": "Polish", "pt": "Portuguese", "ro": "Romanian", "sk": "Slovak", "sl": "Slovenian", "es": "Spanish", "sv": "Swedish", "tr": "Turkish"}
+
+
+def display_languages():
+    """[{id, name, layout}] sorted by name; the layout is the one of kblang.LANGS whose system languages include the language"""
+    out = []
+    for code, name in DISPLAY.items():
+        layout = next(n for n, (_, prefixes, _, _) in kblang.LANGS.items() if code in prefixes)
+        out.append({"id": code, "name": name, "layout": layout})
+    assert {x["layout"] for x in out} == set(kblang.LANGS), "a layout of kblang.py has no language to pick it by"
+    return sorted(out, key=lambda x: x["name"])
+
+
 APPS = [("tennis", "tennis.c"), ("counter", "counter.c"), ("dice", "dice.c"), ("mars", "mars.c")]
 
 
@@ -32,6 +46,7 @@ def build(out, kb_font=None):
         loader, syms = build_firmware.make_loader(w, WINDOW, [], True, True, True, ttf if langs else None, langs or ["en"])
         open(os.path.join(out, "loader-%s.bin" % vid), "wb").write(loader); used = len(loader) + 16 + len(icon) + 15
         variants.append({"id": vid, "label": label, "file": "loader-%s.bin" % vid, "size": len(loader), "free_used": used, "free": free, "keyboard": langs,
+                         "kb_order": (syms["KB_ORDER"] - build_package.FREE_START) if langs else None, "layouts": langs, "languages": display_languages() if langs else None,
                          "world_create": syms["world_create"] | 1, "world_event": syms["world_event"] | 1,
                          "reply_page": (syms["reply_page"] | 1) if langs else None, "reply_refresh": (syms["reply_refresh"] | 1) if langs else None})
     apps = []

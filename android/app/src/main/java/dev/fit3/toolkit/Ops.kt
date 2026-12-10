@@ -13,8 +13,11 @@ import java.net.URL
 
 /** what the phone knows about the stock package the user supplied */
 data class StockInfo(val size: Long, val sha256: String, val known: Boolean, val ok: Boolean, val why: String)
-/** one of the loader variants carried in the APK (assets/manifest.json) */
-data class Variant(val id: String, val label: String, val size: Int, val freeUsed: Int, val free: Int)
+/** the loaders carried in the APK (assets/manifest.json) */
+data class Language(val id: String, val name: String, val layout: String)
+data class Variant(val id: String, val label: String, val size: Int, val freeUsed: Int, val free: Int, val languages: List<Language>)
+data class BundledApp(val asset: String, val name: String, val description: String)
+data class Manifest(val variants: List<Variant>) { fun variant(id: String) = variants.first { it.id == id } }
 
 /** What Python reports to: log lines and progress. Public methods because Python calls them by name. */
 class Sink {
@@ -57,7 +60,11 @@ object Ops {
     fun flash(ctx: Context, addr: String, path: String, verify: Boolean, start: Boolean) =
         guard(if (start) "Flash" else "Upload") { mod(ctx).callAttr("flash", addr, adapter(ctx), path, verify, start, sink, logDir(ctx)) }
     fun pull(ctx: Context, addr: String, paths: List<String>) =
-        guard("Pull") { mod(ctx).callAttr("pull", addr, adapter(ctx), paths, ctx.getExternalFilesDir("pulled")!!.apply { mkdirs() }.absolutePath, sink, logDir(ctx)) }
+        guard("Pull") {
+            val r = mod(ctx).callAttr("pull", addr, adapter(ctx), paths, ctx.getExternalFilesDir("pulled")!!.apply { mkdirs() }.absolutePath, sink, logDir(ctx)).asMap()
+            val bad = r.filter { it.value == null }.keys.map { it.toString() }       // pull() reports a file it could not read in the log and goes on: the status must not say "done" then
+            if (bad.isNotEmpty()) throw IllegalStateException("could not read ${bad.joinToString(", ")} (missing on the watch, or the connection failed: see the log)")
+        }
 
     /** (name, image bytes, relocations) or throws with the reason the file is not an app for this firmware */
     fun checkF3x(ctx: Context, data: ByteArray): Triple<String, Int, Int> =
@@ -67,23 +74,26 @@ object Ops {
     // ---- the setup wizard: the stock package is the user's, the loaders are ours (assets), the patching runs here in Python
     fun stockFile(ctx: Context) = File(ctx.filesDir, "stock.bin")
     fun packageFile(ctx: Context) = File(ctx.filesDir, "package.bin")
-    /** the variants this APK carries, or null when it was built with -PskipVariants */
-    fun variants(ctx: Context): List<Variant>? = try {
-        val m = JSONObject(ctx.assets.open("manifest.json").bufferedReader().readText()); val a = m.getJSONArray("variants")
-        (0 until a.length()).map { a.getJSONObject(it).let { v -> Variant(v.getString("id"), v.getString("label"), v.getInt("size"), v.getInt("free_used"), v.getInt("free")) } }
+    /** the loaders this APK carries, or null when it was built with -PskipVariants */
+    fun manifest(ctx: Context): Manifest? = try {
+        val a = JSONObject(ctx.assets.open("manifest.json").bufferedReader().readText()).getJSONArray("variants")
+        Manifest((0 until a.length()).map { a.getJSONObject(it).let { v ->
+            val l = v.optJSONArray("languages")
+            Variant(v.getString("id"), v.getString("label"), v.getInt("size"), v.getInt("free_used"), v.getInt("free"), if (l == null) emptyList() else (0 until l.length()).map { i -> l.getJSONObject(i).let { Language(it.getString("id"), it.getString("name"), it.getString("layout")) } }) } })
     } catch (_: Exception) { null }
-    /** the example apps carried in the APK: (asset path, display name) */
-    fun bundledApps(ctx: Context): List<Pair<String, String>> = try {
-        val names = mapOf("tennis" to "Tennis Score", "counter" to "Counter", "dice" to "Dice", "mars" to "Mars Production")
-        (ctx.assets.list("apps") ?: emptyArray()).sorted().map { "apps/$it" to (names[it.removeSuffix(".f3x")] ?: it) }
+    /** the example apps carried in the APK */
+    fun bundledApps(ctx: Context): List<BundledApp> = try {
+        val info = mapOf("tennis" to ("Tennis Score" to "Points, games, sets, timers and match stats."), "counter" to ("Counter" to "A tap counter that remembers its value."),
+            "dice" to ("Dice" to "Rolls one or two dice."), "mars" to ("Mars Production" to "Production tracks for the board game Terraforming Mars."))
+        (ctx.assets.list("apps") ?: emptyArray()).sorted().map { f -> val (n, d) = info[f.removeSuffix(".f3x")] ?: (f to ""); BundledApp("apps/$f", n, d) }
     } catch (_: Exception) { emptyList() }
     fun readAsset(ctx: Context, path: String): ByteArray = ctx.assets.open(path).use { it.readBytes() }
 
     fun refreshStock(ctx: Context) = guard("Check the stock package") { refreshStockNow(ctx) }
-    fun buildPackage(ctx: Context, variantId: String, bluetoothPatches: Boolean) = guard("Build the package") {
+    fun buildPackage(ctx: Context, variantId: String, bluetoothPatches: Boolean, languages: List<String>?) = guard("Build the package") {
         built.value = null; packageFile(ctx).delete()
         val sha = mod(ctx).callAttr("build_package", stockFile(ctx).path, readAsset(ctx, "loader-$variantId.bin"), readAsset(ctx, "icon.bin"), ctx.assets.open("manifest.json").bufferedReader().readText(),
-            variantId, bluetoothPatches, packageFile(ctx).path, sink).toString()
+            variantId, bluetoothPatches, packageFile(ctx).path, sink, languages?.toTypedArray()).toString()
         built.value = sha
     }
     /** the optional "Download" of the stock package from a third party's repository (the user agreed in a dialog); the SHA-256 is checked afterwards like for any other file */
