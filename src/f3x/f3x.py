@@ -5,7 +5,9 @@ An app is one C file (see src/watch/apps/counter.c) compiled freestanding for th
 difference of the bases are the addresses that point inside the image: they are the relocation list. The hub on the watch adds the real address of the image to each of them. Calls into the
 firmware are absolute constants (the same in both links) and need nothing. Needs arm-none-eabi-gcc/ld/objcopy/nm/size on the PATH; numpy for the icon."""
 import os, re, struct, subprocess, sys, tempfile, zlib
-HERE = os.path.dirname(os.path.abspath(__file__)); WATCH = os.path.join(os.path.dirname(HERE), "watch"); sys.path.insert(0, os.path.join(os.path.dirname(HERE), "assets")); sys.path.insert(0, WATCH)
+HERE = os.path.dirname(os.path.abspath(__file__)); WATCH = os.path.join(os.path.dirname(HERE), "watch"); 
+for _d in (os.path.join(os.path.dirname(HERE), "assets"), WATCH):
+    if os.path.isdir(_d): sys.path.insert(0, _d)                  # absent in the Android app, where a missing entry breaks every import
 
 MAGIC = b"F3X1"; VERSION = 1
 FW_ID = zlib.crc32(b"R390XXU0AZA3") & 0xffffffff                       # the firmware whose addresses the image calls (ui.h F3X_FW)

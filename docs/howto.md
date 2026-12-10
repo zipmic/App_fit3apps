@@ -114,6 +114,15 @@ Seen on a second watch (2026-11-22, Windows 11 Home, Intel Wireless Bluetooth, [
 - **Pair the PC again after setting the watch up with the phone:** the watch forgets the PC then, and `f3x_install.py` needs the pairing again.
 - **Git Bash** rewrites arguments that look like paths: `/nand/...` becomes `C:/Program Files/Git/nand/...`, which `f3_pull.py` refuses. Prefix the command with `MSYS_NO_PATHCONV=1`, or use PowerShell.
 
+## On Android (experimental, not yet tried on a watch)
+
+`android/` is a second front end on the same Python (`f3_link`, `f3_flash`, `f3x_install`, `f3_pull`, run inside the app by Chaquopy; nothing is copied, the build gathers the files from `src/`). It lists, installs and
+removes `.f3x` apps, uploads/verifies/starts a firmware package and pulls read-only files. It does not build firmware or apps (gcc, numpy and Pillow stay on the PC).
+
+- **Build:** JDK 21, the Android SDK (platform 35) and a Python 3.8-3.13 on the PATH (`python3.12`, or `-PbuildPython=/path/to/python`); then `cd android && ./gradlew assembleDebug`. The apk is not committed.
+- **Use:** close Galaxy Wearable first (one client at a time), enter the watch's address (it is kept on the phone only), and **pair the watch with the phone before the first upload**: on Windows an unpaired watch
+  accepted reads but not the upload ([On Windows](#on-windows)); on Android this is a hypothesis to check. Operations run in a foreground service with a wake lock; if one is interrupted, restart the watch.
+
 ## Pull fonts and images from your watch (read-only, optional)
 
 For the emulator screenshots (`src/emu/screenshot.py` needs the Roboto fonts) and for studying the resources:
@@ -122,5 +131,5 @@ and the files are Samsung's: keep them in `local/` and do not redistribute them.
 
 ## Tests
 
-No watch needed. `src/firmware/test_build_package.py`, `src/device/test_f3_flash.py`, `src/device/test_f3x_install.py`, `src/f3x/test_f3x_format.py` and the emulator tests of [src/emu](../src/emu/README.md)
+No watch needed. `src/firmware/test_build_package.py`, `src/device/test_f3_flash.py`, `src/device/test_f3x_install.py`, `src/device/test_f3_lib.py`, `src/f3x/test_f3x_format.py` and the emulator tests of [src/emu](../src/emu/README.md)
 (they need `local/firmware/stock-aza3.bin`; the emulator needs its venv).

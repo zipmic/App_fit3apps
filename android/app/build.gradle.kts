@@ -1,0 +1,51 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("com.chaquo.python")
+}
+
+// The Python of the toolkit is NOT copied into the repository twice: this task gathers the few stdlib-only modules the app needs from src/ at build time.
+val repoSrc = rootProject.layout.projectDirectory.dir("../src")
+val stage = tasks.register<Sync>("stageToolkitPython") {
+    from(repoSrc.dir("device")) { include("f3_link.py", "f3_flash.py", "f3x_install.py", "f3_pull.py") }
+    from(repoSrc.dir("f3x")) { include("f3x.py") }
+    from(repoSrc.dir("firmware")) { include("validate_fwd.py") }
+    into(layout.buildDirectory.dir("toolkit-python"))
+}
+tasks.configureEach { if (name.contains("PythonSources")) dependsOn(stage) }
+
+android {
+    namespace = "dev.fit3.toolkit"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "dev.fit3.toolkit"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1"
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = "17" }
+    buildFeatures { compose = true }
+    buildTypes { release { isMinifyEnabled = false } }
+}
+
+chaquopy {
+    sourceSets { getByName("main") { srcDir(layout.buildDirectory.dir("toolkit-python")) } }
+    defaultConfig {
+        version = "3.12"
+        buildPython(providers.gradleProperty("buildPython").getOrElse("python3.12"))   // a Python 3.8-3.13 on the build machine; no pip packages are used
+    }
+}
+
+dependencies {
+    val bom = platform("androidx.compose:compose-bom:2024.10.01")
+    implementation(bom)
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.core:core-ktx:1.15.0")
+}
