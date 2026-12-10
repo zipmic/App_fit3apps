@@ -3,22 +3,40 @@
     python3 f3_pull.py <out_dir> /nand/system/image/app_worldclock.res [more paths] [--limit BYTES]
 Only paths under /nand/system/font/ and /nand/system/image/ are accepted. The files are Samsung's: keep them local, do not redistribute."""
 import argparse, os, sys, time
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # python3 -I does not add the script's folder
-import f3_link as F
+try: import f3_link as F
+except ImportError: sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import f3_link as F    # python3 -I does not add the script's folder
 
 ALLOWED = ("/nand/system/font/", "/nand/system/image/")
-ap = argparse.ArgumentParser(); ap.add_argument("out"); ap.add_argument("paths", nargs="+"); ap.add_argument("--limit", type=int, default=2 << 20); ap.add_argument("--addr", default=F.ADDR); a = ap.parse_args()
-for p in a.paths:
-    if not p.startswith(ALLOWED) or ".." in p or p.endswith("/"): sys.exit("refusing %r (only %s)" % (p, ", ".join(ALLOWED)))
-os.makedirs(a.out, exist_ok=True)
-for p in a.paths:
-    t0 = time.time(); last = [0]
-    def prog(done, total):
-        if done == total or time.time() - last[0] > 3: last[0] = time.time(); print("  %s %d/%d B (%.0f%%)" % (os.path.basename(p), done, total, 100 * done / total), flush=True)
-    try:
-        link = F.open_link(a.addr)
-        try: data = F.read_raw(link, p, a.limit, prog)
-        finally: link.close()
-    except F.Error as e: print("SKIP %s: %s" % (p, e)); continue
-    if data is None: print("MISSING", p); continue
-    open(os.path.join(a.out, os.path.basename(p)), "wb").write(data); print("OK %s %d bytes in %.1f s" % (p, len(data), time.time() - t0)); time.sleep(3)
+
+
+def check_paths(paths):
+    for p in paths:
+        if not p.startswith(ALLOWED) or ".." in p or p.endswith("/"): raise F.Error("refusing %r (only %s)" % (p, ", ".join(ALLOWED)))
+
+
+def pull(connect, paths, out, limit=2 << 20, say=print, progress=None, pause=3):
+    """copies each path to the folder `out`, one session per file; returns {path: bytes written or None}. A file that cannot be read is reported and skipped"""
+    check_paths(paths); os.makedirs(out, exist_ok=True); done = {}
+    for p in paths:
+        t0 = time.time(); last = [0]
+        def prog(n, total):
+            if n == total or time.time() - last[0] > 3: last[0] = time.time(); say("  %s %d/%d B (%.0f%%)" % (os.path.basename(p), n, total, 100 * n / total))
+            if progress: progress(p, n, total)
+        try:
+            link = connect()
+            try: data = F.read_raw(link, p, limit, prog)
+            finally: link.close()
+        except F.Error as e: say("SKIP %s: %s" % (p, e)); done[p] = None; continue
+        if data is None: say("MISSING " + p); done[p] = None; continue
+        open(os.path.join(out, os.path.basename(p)), "wb").write(data); say("OK %s %d bytes in %.1f s" % (p, len(data), time.time() - t0)); done[p] = len(data); time.sleep(pause)
+    return done
+
+
+def main(argv=None, connect=None, say=print):
+    ap = argparse.ArgumentParser(); ap.add_argument("out"); ap.add_argument("paths", nargs="+"); ap.add_argument("--limit", type=int, default=2 << 20); ap.add_argument("--addr", default=F.ADDR); a = ap.parse_args(argv)
+    try: check_paths(a.paths)
+    except F.Error as e: sys.exit(str(e))
+    pull(connect or (lambda: F.open_link(a.addr)), a.paths, a.out, a.limit, say); return 0
+
+
+if __name__ == "__main__": sys.exit(main())

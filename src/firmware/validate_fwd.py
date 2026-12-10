@@ -5,11 +5,16 @@ STOCK_VER = b"R390XXU0AZA3"; UPD_SHA = "122d0946e0776e9e6b01b300da3be077f47fa97a
 u32 = lambda d, o: struct.unpack_from("<I", d, o)[0]
 u16 = lambda d, o: struct.unpack_from("<H", d, o)[0]
 crc = lambda d: zlib.crc32(d) & 0xffffffff
-def need(ok, what):
-    if not ok: raise SystemExit("  FAIL: " + what)
-    print("  ok   " + what)
-def validate(path):
-    b = open(path, "rb").read(); print(path.split("/")[-1], len(b), "bytes, sha256", hashlib.sha256(b).hexdigest()[:16])
+class Invalid(Exception): pass
+def validate(path, say=print):
+    return validate_data(open(path, "rb").read(), path.split("/")[-1], say)
+def validate_data(b, name, say=print):
+    """every check on the bytes of a package; `say` gets each line of the report; raises Invalid at the first failed check (so it also works in a process that is not a script, e.g. the Android app)"""
+    def need(ok, what):
+        if not ok: raise Invalid("  FAIL: " + what)
+        say("  ok   " + what)
+    print = lambda *a: say(" ".join(map(str, a)))
+    print(name, len(b), "bytes, sha256", hashlib.sha256(b).hexdigest()[:16])
     need(u32(b, 0) == 0x7e5a5a60, "FWD magic")
     need(b[4:68].split(b"\0")[0] == STOCK_VER and u32(b, 72) == 2, "source version R390XXU0AZA3, flags 2")
     hdr, upd, off, size = u32(b, 76), u32(b, 80), u32(b, 84), u32(b, 88)
@@ -39,4 +44,8 @@ def validate(path):
         if not ok: print("  FAIL component", i, p)
     need(bad == 0, "all %d components: ZIP CRC + stored CRC32 + layout" % n)
     need(cur == len(packet) and mains == 1 and fw == u32(packet, 72) and res == u32(packet, 76), "no gaps; one main image; sizes match header")
-for f in sys.argv[1:]: validate(f); print()
+if __name__ == "__main__":
+    for f in sys.argv[1:]:
+        try: validate(f)
+        except Invalid as e: raise SystemExit(str(e))
+        print()

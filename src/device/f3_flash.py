@@ -20,14 +20,14 @@ reply to the OTA command) in local/logs/f3_flash-<time>.log, never the package's
 Only /user/ota/R390_WEB_FOTA.bin can be written. The watch must be visible, charged to at least 50 %, Samsung's Galaxy Wearable app closed, and it must carry the Bluetooth patches of
 build_package.py (without them the serial service is reachable only on the setup screen). Keep the stock package at hand: it is the way back. Status: tested against a mock watch; see docs/status.md
 for what has been tried on a real one."""
-import argparse, hashlib, os, subprocess, sys, time, zlib
-HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
-import f3_link as L
+import argparse, hashlib, os, sys, time, zlib
+HERE = os.path.dirname(os.path.abspath(__file__))
+try: import f3_link as L, validate_fwd                    # in an app (Chaquopy) every source folder is on the path already
+except ImportError: sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(HERE, "..", "firmware")); import f3_link as L, validate_fwd
 
 OTA_PATH = "/user/ota/R390_WEB_FOTA.bin"
 BLOCK = 39600
 OTA_COMMAND = "00AT^OTA_UPDATE"
-VALIDATOR = os.path.join(HERE, "..", "firmware", "validate_fwd.py")
 MIN_SIZE, MAX_SIZE = 10 << 20, 40 << 20                  # a package is about 18 MB
 
 
@@ -56,13 +56,23 @@ def expect(link, text, trace=None):
         raise L.Error("the watch rejected the transfer: expected %r, got %r" % (text, got + more))
 
 
-def check_package(path, run=subprocess.run):
+def log_dir():
+    """where the logs go: $F3_LOG_DIR (the Android app sets it to its own folder), else local/logs of the repository"""
+    return os.environ.get("F3_LOG_DIR") or os.path.join(HERE, "..", "..", "local", "logs")
+
+
+def default_log(prefix): return os.path.join(log_dir(), "%s-%s.log" % (prefix, time.strftime("%Y%m%d-%H%M%S")))
+
+
+def check_package(path):
     """local checks only (the watch is not touched): size, and every check of validate_fwd.py. Returns (bytes, sha256 hex)"""
     if not os.path.isfile(path): raise L.Error("no such file: " + path)
     data = open(path, "rb").read()
     if not MIN_SIZE <= len(data) <= MAX_SIZE: raise L.Error("%s is %d bytes: not a firmware package (expected %d to %d MB)" % (path, len(data), MIN_SIZE >> 20, MAX_SIZE >> 20))
-    r = run([sys.executable, "-I", VALIDATOR, path], capture_output=True, text=True)
-    if r.returncode: raise L.Error("validate_fwd.py refused the package, nothing was sent:\n" + (r.stdout + r.stderr).strip())
+    report = []
+    try: validate_fwd.validate_data(data, os.path.basename(path), report.append)
+    except Exception as e:                                # validate_fwd.Invalid, or a damaged ZIP/struct inside the package
+        raise L.Error("validate_fwd.py refused the package, nothing was sent:\n" + "\n".join(report + [str(e) if isinstance(e, validate_fwd.Invalid) else "  FAIL: %s: %s" % (e.__class__.__name__, e)]))
     return data, hashlib.sha256(data).hexdigest()
 
 
@@ -123,6 +133,48 @@ def start_update(link, trace=None):
     t("<- %r" % r); return r
 
 
+def run_plan(package, connect, j, *, do_upload=False, verify=False, do_start=False, confirm=None, yes_flash=False, progress=None):
+    """the whole flash, as a library call. `connect()` returns an open Link, `j` is a Journal (screen/log), `confirm(prompt)` returns what the user typed (it must be FLASH),
+    `progress(label, done, total)` is called as bytes move (label: "upload" or "read-back"). Raises f3_link.Error; returns the watch's answer to the OTA command (or None)"""
+    def session(name, fn):
+        j.trace("session %s: connecting" % name); link = connect(); j.trace("session %s: connected" % name)
+        try: return fn(link)
+        finally: link.close(); j.trace("session %s: closed" % name)
+    def wait(seconds): j.trace("pause %.2f s" % seconds); pause(seconds)
+    data, digest = check_package(package)
+    j("package   %s  %d bytes  sha256 %s" % (package, len(data), digest[:16] + "..."))
+    j.trace("package sha256 %s" % digest)
+    j("checks    validate_fwd.py passed: every CRC, the stock updater, version R390XXU0AZA3")
+    j("plan      write %s in %d blocks, check its size%s%s" % (OTA_PATH, -(-len(data) // BLOCK), ", read it all back and compare" if verify else " (add --verify to read it back: recommended)",
+                                                              ", then START THE UPDATE" if do_start else ", install nothing"))
+    if do_start: do_upload = True
+    if not do_upload: j("nothing was sent. Add --upload to copy the package to the watch."); return None
+    if do_start and not yes_flash:
+        j("\nThe update cannot be cancelled once it starts. Keep the watch charged (50 % or more) and leave it alone until it is back, several minutes.")
+        if (confirm or input)("Type FLASH to continue: ").strip() != "FLASH": raise L.Error("not confirmed, nothing was sent")
+        j.trace("confirmed by typing FLASH")
+    last = [0]
+    def prog(label):
+        def p(done, total):
+            if done == total or time.monotonic() - last[0] > 5: last[0] = time.monotonic(); j("  %s %d/%d B (%.0f%%)" % (label, done, total, 100 * done / total))
+            if progress: progress(label, done, total)
+        return p
+    t0 = time.monotonic(); session("upload", lambda link: upload(link, data, progress=prog("upload"), trace=j.trace)); dt = time.monotonic() - t0
+    j("uploaded %d bytes in %.0f s (%.1f kB/s); the watch acknowledged every block (nothing is installed yet)" % (len(data), dt, len(data) / 1000 / max(dt, 0.001)))
+    wait(2.2)
+    def check(link):
+        total = check_size(link, len(data), trace=j.trace); j("the file on the watch has the right size (%d bytes)" % total)
+        if verify:
+            t1 = time.monotonic(); read_back(link, data, total, progress=prog("read-back"), trace=j.trace)
+            j("read back %d bytes in %.0f s: the file on the watch is identical to the package" % (total, time.monotonic() - t1))
+    session("check", check)
+    if not do_start: j("done. The package waits in %s; nothing is installed. Start the installation with --start-update." % OTA_PATH); return None
+    wait(2.2)
+    reply = session("ota", lambda link: start_update(link, trace=j.trace))
+    j("OTA command sent; the watch answered %r. It now restarts and installs: do not touch it until it is back (several minutes)." % (reply,))
+    return reply
+
+
 def main(argv=None, connect=None, confirm=None, say=print):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("package"); ap.add_argument("--addr", default=L.ADDR, help="the watch's Bluetooth address (or set F3_ADDR)")
@@ -134,45 +186,11 @@ def main(argv=None, connect=None, confirm=None, say=print):
     ap.add_argument("--no-log", action="store_true", help="do not write a log file")
     a = ap.parse_args(argv)
     connect = connect or (lambda: L.open_link(a.addr)); confirm = confirm or (lambda prompt: input(prompt))
-    j = Journal(None if a.no_log else (a.log or os.path.join(HERE, "..", "..", "local", "logs", "f3_flash-%s.log" % time.strftime("%Y%m%d-%H%M%S"))), say)
-    def session(name, fn):
-        j.trace("session %s: connecting to %s" % (name, a.addr)); link = connect(); j.trace("session %s: connected" % name)
-        try: return fn(link)
-        finally: link.close(); j.trace("session %s: closed" % name)
-    def wait(seconds): j.trace("pause %.2f s" % seconds); pause(seconds)
+    j = Journal(None if a.no_log else (a.log or default_log("f3_flash")), say)
     try:
         if j.path: j("log       %s" % os.path.abspath(j.path))
-        j.trace("arguments: %s" % " ".join(argv if argv is not None else sys.argv[1:]))
-        data, digest = check_package(a.package)
-        j("package   %s  %d bytes  sha256 %s" % (a.package, len(data), digest[:16] + "..."))
-        j.trace("package sha256 %s" % digest)
-        j("checks    validate_fwd.py passed: every CRC, the stock updater, version R390XXU0AZA3")
-        j("plan      write %s in %d blocks, check its size%s%s" % (OTA_PATH, -(-len(data) // BLOCK), ", read it all back and compare" if a.verify else " (add --verify to read it back: recommended)",
-                                                                  ", then START THE UPDATE" if a.start_update else ", install nothing"))
-        if a.start_update: a.upload = True
-        if not a.upload: j("nothing was sent. Add --upload to copy the package to the watch."); return 0
-        if a.start_update and not a.yes_flash:
-            j("\nThe update cannot be cancelled once it starts. Keep the watch charged (50 % or more) and leave it alone until it is back, several minutes.")
-            if confirm("Type FLASH to continue: ").strip() != "FLASH": raise L.Error("not confirmed, nothing was sent")
-            j.trace("confirmed by typing FLASH")
-        last = [0]
-        def prog(label):
-            def p(done, total):
-                if done == total or time.monotonic() - last[0] > 5: last[0] = time.monotonic(); j("  %s %d/%d B (%.0f%%)" % (label, done, total, 100 * done / total))
-            return p
-        t0 = time.monotonic(); session("upload", lambda link: upload(link, data, progress=prog("upload"), trace=j.trace)); dt = time.monotonic() - t0
-        j("uploaded %d bytes in %.0f s (%.1f kB/s); the watch acknowledged every block (nothing is installed yet)" % (len(data), dt, len(data) / 1000 / max(dt, 0.001)))
-        wait(2.2)
-        def check(link):
-            total = check_size(link, len(data), trace=j.trace); j("the file on the watch has the right size (%d bytes)" % total)
-            if a.verify:
-                t1 = time.monotonic(); read_back(link, data, total, progress=prog("read-back"), trace=j.trace)
-                j("read back %d bytes in %.0f s: the file on the watch is identical to the package" % (total, time.monotonic() - t1))
-        session("check", check)
-        if not a.start_update: j("done. The package waits in %s; nothing is installed. Start the installation with --start-update." % OTA_PATH); return 0
-        wait(2.2)
-        reply = session("ota", lambda link: start_update(link, trace=j.trace))
-        j("OTA command sent; the watch answered %r. It now restarts and installs: do not touch it until it is back (several minutes)." % (reply,))
+        j.trace("arguments: %s" % " ".join(argv if argv is not None else sys.argv[1:])); j.trace("watch address: %s" % a.addr)
+        run_plan(a.package, connect, j, do_upload=a.upload, verify=a.verify, do_start=a.start_update, confirm=confirm, yes_flash=a.yes_flash)
         return 0
     except L.Error as e:
         j("ERROR: %s" % e); return 1

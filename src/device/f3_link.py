@@ -41,16 +41,23 @@ class Link:
     def close(self): self.s.close()
 
 
-def open_link(addr=ADDR, channel=CHANNEL, attempts=6):
-    """the channel needs a few seconds to be released after a session, so a busy/reset answer is retried"""
+def rfcomm_socket():
+    """the default socket factory: a Linux/BlueZ RFCOMM socket. The Android app passes its own factory (see open_link)"""
+    return socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+
+
+def open_link(addr=ADDR, channel=CHANNEL, attempts=6, factory=None, retry_delay=4, settle=0.5):
+    """the channel needs a few seconds to be released after a session, so a busy/reset answer is retried.
+    `factory()` returns an unconnected socket-like object (connect((addr, channel)), send/sendall/recv/settimeout/close); the default is rfcomm_socket."""
     if not re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", addr or ""): raise Error("no watch address: pass --addr AA:BB:CC:DD:EE:FF or set the environment variable F3_ADDR")
+    factory = factory or rfcomm_socket
     for i in range(attempts):
-        s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM); s.settimeout(20)
-        try: s.connect((addr, channel)); time.sleep(0.5); return Link(s)
+        s = factory(); s.settimeout(20)
+        try: s.connect((addr, channel)); time.sleep(settle); return Link(s)
         except OSError as e:
             s.close()
             if i == attempts - 1: raise Error("cannot connect to the watch at %s: %s (close Samsung's Galaxy Wearable app on the phone, restart the watch)" % (addr, e))
-            time.sleep(4)
+            time.sleep(retry_delay)
 
 
 def read_raw(link, path, limit=1 << 20, progress=None):
