@@ -24,6 +24,7 @@ import java.io.File
 @Composable
 fun Debug(addr: String, setAddr: (String) -> Unit, ok: Boolean, busy: Boolean) {
     Section(stringResource(R.string.dbg_connection), expanded = true) { Connection(addr, setAddr) }
+    Section(stringResource(R.string.dbg_updates), expanded = true) { Updates() }
     Section(stringResource(R.string.dbg_firmware)) { Firmware(addr, ok, busy) }
     Section(stringResource(R.string.dbg_pull)) { Pull(addr, ok, busy) }
     Section(stringResource(R.string.dbg_log), expanded = true) { LogView() }
@@ -36,6 +37,33 @@ private fun Connection(addr: String, set: (String) -> Unit) {
         modifier = Modifier.fillMaxWidth(), isError = addr.isNotEmpty() && !ADDR_RE.matches(addr),
         supportingText = { Text(stringResource(R.string.dbg_address_hint)) })
     Text(stringResource(R.string.dbg_one_client), style = MaterialTheme.typography.bodySmall, color = muted)
+}
+
+@Composable
+private fun Updates() {
+    val ctx = LocalContext.current; val st by Updater.state.collectAsState()
+    val p = remember { ctx.getSharedPreferences("fit3", Context.MODE_PRIVATE) }; var auto by remember { mutableStateOf(p.getBoolean("autoupdate", false)) }
+    Text(stringResource(R.string.upd_body), style = MaterialTheme.typography.bodyMedium)
+    Text(stringResource(R.string.upd_installed, Updater.installedVersion(ctx)), style = MaterialTheme.typography.bodySmall, color = muted)
+    fun mb(n: Long) = "%.1f".format(n / 1048576.0)
+    when (val s = st) {
+        is UpState.Checking -> Text(stringResource(R.string.upd_checking), style = MaterialTheme.typography.bodyMedium)
+        is UpState.NoRelease -> Notice(Tone.Info, stringResource(R.string.upd_none))
+        is UpState.Current -> Notice(Tone.Good, stringResource(R.string.upd_current, s.version))
+        is UpState.Failed -> Notice(Tone.Warn, stringResource(R.string.upd_failed, s.message))
+        is UpState.Available -> Notice(Tone.Info, stringResource(R.string.upd_available, s.info.version)) {
+            if (s.info.notes.isNotBlank()) Text(s.info.notes.take(600), style = MaterialTheme.typography.bodySmall)
+            PrimaryButton({ Updater.download(ctx, s.info) }) { Text(stringResource(R.string.upd_download, mb(s.info.size))) }
+        }
+        is UpState.Downloading -> { Text(stringResource(R.string.upd_downloading, mb(s.done)), style = MaterialTheme.typography.bodyMedium); LinearProgressIndicator(progress = { if (s.info.size > 0) (s.done.toFloat() / s.info.size).coerceIn(0f, 1f) else 0f }, Modifier.fillMaxWidth()) }
+        is UpState.Ready -> Notice(Tone.Good, stringResource(R.string.upd_ready, s.info.version)) {
+            PrimaryButton({ Updater.install(ctx, s.file) }) { Text(stringResource(R.string.upd_install)) }
+            Text(stringResource(R.string.upd_allow), style = MaterialTheme.typography.bodySmall)
+        }
+        else -> {}
+    }
+    SecondaryButton({ Updater.check(ctx) }, enabled = st !is UpState.Checking && st !is UpState.Downloading) { Text(stringResource(R.string.upd_check)) }
+    SwitchRow(stringResource(R.string.upd_auto), auto, { auto = it; p.edit().putBoolean("autoupdate", it).apply() }, stringResource(R.string.upd_auto_caption))
 }
 
 @Composable

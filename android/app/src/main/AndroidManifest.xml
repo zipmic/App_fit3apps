@@ -8,8 +8,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- only for the optional "Download" button of the stock package, after the user agreed in a dialog -->
+    <!-- the optional "Download" button of the stock package (after the user agreed in a dialog) and the update check of the Debug tab (a button, or a switch that is off by default) -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- hands the downloaded, checked update to Android's installer; the user still confirms it there -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="true" />
 
     <application android:label="Fit3 Toolkit" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false" android:theme="@style/Theme.Fit3">
@@ -19,6 +21,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.update" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />
+        </provider>
         <service android:name=".OpService" android:exported="false" android:foregroundServiceType="connectedDevice" />
     </application>
 </manifest>

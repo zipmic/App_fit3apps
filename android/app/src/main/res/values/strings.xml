@@ -211,4 +211,24 @@
     <string name="dbg_log_empty">Nothing logged yet.</string>
     <string name="dbg_log_older">%1$d older lines are not shown (Share sends all of them).</string>
     <string name="dbg_log_where">Time-stamped logs of every operation: %1$s</string>
+    <string name="dbg_updates">Updates</string>
+    <string name="upd_body">The app can look at the newest release on GitHub and install it over this one. Only the check contacts GitHub; the file is checked against the SHA-256 of the release, and Android installs it only if it is signed with the same key as this app.</string>
+    <string name="upd_installed">Installed version: %1$s</string>
+    <string name="upd_check">Check for updates</string>
+    <string name="upd_checking">Checking…</string>
+    <string name="upd_none">No release has been published yet.</string>
+    <string name="upd_current">You have the newest version (%1$s).</string>
+    <string name="upd_available">Version %1$s is available</string>
+    <string name="upd_download">Download (%1$s MB)</string>
+    <string name="upd_downloading">Downloading: %1$s MB</string>
+    <string name="upd_ready">Version %1$s is downloaded and checked</string>
+    <string name="upd_install">Install</string>
+    <string name="upd_allow">If Android asks, allow this app to install apps, then press Install again.</string>
+    <string name="upd_failed">The update failed: %1$s</string>
+    <string name="upd_no_apk">the release has no APK with a SHA-256</string>
+    <string name="upd_bad_sha">the downloaded file does not match the SHA-256 of the release</string>
+    <string name="upd_auto">Check when the app starts</string>
+    <string name="upd_auto_caption">Off by default: nothing is sent to GitHub until you turn it on or press Check.</string>
+    <string name="upd_banner">Update %1$s is available</string>
+    <string name="upd_banner_go">Open</string>
 </resources>

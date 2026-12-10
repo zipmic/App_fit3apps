@@ -211,4 +211,24 @@
     <string name="dbg_log_empty">Nic jeszcze nie zapisano.</string>
     <string name="dbg_log_older">Nie pokazano %1$d starszych linii (Udostępnij wysyła wszystkie).</string>
     <string name="dbg_log_where">Logi z czasem każdej operacji: %1$s</string>
+    <string name="dbg_updates">Aktualizacje</string>
+    <string name="upd_body">Aplikacja może sprawdzić najnowsze wydanie na GitHubie i zainstalować je na tej wersji. Z GitHubem łączy się tylko sprawdzanie; plik jest weryfikowany sumą SHA-256 z wydania, a Android zainstaluje go tylko wtedy, gdy jest podpisany tym samym kluczem co ta aplikacja.</string>
+    <string name="upd_installed">Zainstalowana wersja: %1$s</string>
+    <string name="upd_check">Sprawdź aktualizacje</string>
+    <string name="upd_checking">Sprawdzanie…</string>
+    <string name="upd_none">Nie opublikowano jeszcze żadnego wydania.</string>
+    <string name="upd_current">Masz najnowszą wersję (%1$s).</string>
+    <string name="upd_available">Dostępna wersja %1$s</string>
+    <string name="upd_download">Pobierz (%1$s MB)</string>
+    <string name="upd_downloading">Pobieranie: %1$s MB</string>
+    <string name="upd_ready">Wersja %1$s pobrana i sprawdzona</string>
+    <string name="upd_install">Zainstaluj</string>
+    <string name="upd_allow">Jeśli Android zapyta, zezwól tej aplikacji na instalowanie aplikacji i naciśnij Zainstaluj jeszcze raz.</string>
+    <string name="upd_failed">Aktualizacja się nie powiodła: %1$s</string>
+    <string name="upd_no_apk">wydanie nie ma pliku APK z sumą SHA-256</string>
+    <string name="upd_bad_sha">pobrany plik nie zgadza się z sumą SHA-256 wydania</string>
+    <string name="upd_auto">Sprawdzaj przy uruchomieniu</string>
+    <string name="upd_auto_caption">Domyślnie wyłączone: do GitHuba nic nie jest wysyłane, dopóki tego nie włączysz ani nie naciśniesz Sprawdź.</string>
+    <string name="upd_banner">Dostępna aktualizacja %1$s</string>
+    <string name="upd_banner_go">Otwórz</string>
 </resources>
