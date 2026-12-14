@@ -1,0 +1,13 @@
+# generated or local
+/build/
+__pycache__/
+
+# firmware packages, the phone APK and Samsung assets pulled from a watch: not ours to redistribute
+/local/
+*.bin
+*.apk
+*.so
+*.res
+
+# Samsung promotional images used for reference only
+/reference-images/

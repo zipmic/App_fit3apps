@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the window behind Compose follows the system: same background as the app's colour scheme, no white flash in dark mode -->
+    <style name="Theme.Fit3" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F8F6FF</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>
