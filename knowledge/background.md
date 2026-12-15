@@ -44,7 +44,8 @@ Nothing here has been run on a watch yet: the [watch tests](#watch-tests-to-do) 
   The check `0x2c0ff798` runs on that tick (service message handler `0x2c0c5258` → `0x2c0ff528`): when `rtc == begin + duration + 1` it calls `0x2c0e7a04(duration)` and posts event
   `0x18` (`0x2c0ebbfc`), which leads to the alert window (`app_timer_alert_*`) and the vibration; the tick is re-armed while a timer is active. A record found **after** that exact
   second takes another branch (logged, removed) — read from the code, not tested. The stock Timer window's Start is `0x2c1736de`: `timer_svc_add`, then `0x2c1da878(2)` (a refresh counter).
-  Pause/resume `0x2c0ff4d4(id, flag)`; other entry points `0x2c0ff4f8`, `0x2c0ff506`, `0x2c0ff548`, `0x2c0ff560` are not mapped.
+  Pause/resume `0x2c0ff4d4(id, flag)`. **Delete** `timer_svc_delete 0x2c0ff560(id)` → 1/0 and **look up** `timer_svc_get 0x2c0ff548(out48, id)` → index or -1, both used by the
+  stock Timer window (`0x2c173754`, `0x2c173738`). `0x2c0ff4f8`, `0x2c0ff506` are not mapped.
 - **Alarm**: also a service (`[ALARM_SVC]`, `[DB_ALARM]`, `/nand/user/app_alarm.txt`), minute resolution against the RTC (`alert_time`, `repeat_days`). Not suited to 25-minute
   countdowns and not mapped further.
 - **Stopwatch**: a window with an AOD window (`app_stopwatch_init 0x2c181d10`, `app_stopwatch_aod_init 0x2c1802ac`); no service found.
@@ -62,7 +63,7 @@ nothing vibrates. Every timer is deleted in `destroy`; nothing else is registere
 2. **While open with the screen on**: an `lv_timer` updates the display and vibrates at the end (`motor_once(4, 1)`). With the screen off the end is noticed at the first timer call after
    waking (late, not lost) [EMU, needs HW]. The keep-alive (`wm_touch_keepalive`) can keep the screen on during a session if the user asks for it, never as a hidden default.
 3. **For the end to ring when the app is closed or the screen is off**: add a native timer for the phase (`timer_svc_add(seconds)`) and remember its id. It rings with the stock alert
-   (it says Timer, not Pomodoro), shows in the stock Timer app, and the user dismisses it there. Cancelling it when the user stops a phase needs the stop/delete entry point, not mapped yet.
+   (it says Timer, not Pomodoro), shows in the stock Timer app, and the user dismisses it there. Cancel it with `timer_svc_delete(id)` on pause, skip and reset, and when the app itself sees the end (the service rings one second later). [`apps/pomodoro`](../apps/pomodoro/pomodoro.c) does all of this (emulator: 30 checks).
 4. **On reopen**: show the phase computed from the saved start; if it ended while closed, say so (the native alert, if used, has already rung).
 
 ## Watch tests (to do)
