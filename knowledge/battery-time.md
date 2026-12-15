@@ -8,7 +8,9 @@
 | `os_tick_count_raw 0x2c2be038` | 64-bit raw tick source | DISASM (likely) | not needed |
 | `rtc_get_time 0x2c0cb8f4` | `void rtc_get_time(int out[9])` (36 bytes): `[1]` sec, `[2]` min, `[3]` hour, `[4]` day, `[5]` month, `[6]` year, `[7]` weekday | DISASM (likely) | **unverified**: the toolkit says the signature is unknown and does not use it; Workbench writes "no verified RTC call"; the mapping comes from Musicalista's `.f3a` loader (`RTC_GET`), which its author tested on a PC only |
 
-**Wall-clock time is therefore not available to apps yet.** If you need it, the path is: call `rtc_get_time` into a zero-filled 64-byte buffer (extra room against a larger struct) in the emulator,
+`rtc_get_seconds 0x2c0cbac8` `u32(void)` (seconds, local time) is found by our disassembly and used by `apps/pomoprobe` ([background.md](background.md)); not yet seen on a watch.
+
+**Wall-clock time is therefore not proven for apps yet.** If you need it, the path is: call `rtc_get_time` into a zero-filled 64-byte buffer (extra room against a larger struct) in the emulator,
 then on a watch, and compare with the watch face; record the result (tier) in `knowledge/sources/extra_symbols.csv`. Until then, show durations (`fmt_dur` in ui.h), not clock times.
 
 `lv_tick_get` restarts at 0 on every reboot; `u32` wraps after ~49.7 days. Workbench's tick-test app logs it to a file to detect reboots.

@@ -17,6 +17,7 @@ Compiled 2026-12-14 against toolkit commit `2c508687` (master). Rules for workin
 | 5 | [sensors.md](sensors.md) | accelerometer, gyroscope, heart rate, steps |
 | 6 | [vibration-display.md](vibration-display.md) | motor patterns, screen-on, brightness |
 | 7 | [battery-time.md](battery-time.md) | battery level, `lv_tick_get`, the RTC |
+| 7b | [background.md](background.md) | what runs with the screen off or after an app is closed; timestamps; the native Timer service (Pomodoro study) |
 | 8 | [storage.md](storage.md) | files under `/user`, write limits, settings store |
 | 9 | [bluetooth.md](bluetooth.md) | phone link, notifications/replies, BLE, RFCOMM file service, L2CAP |
 | 10 | [platform-memory.md](platform-memory.md) | CPU, heaps, image limits, stack, performance numbers |
