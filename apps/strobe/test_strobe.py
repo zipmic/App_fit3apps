@@ -40,7 +40,7 @@ def main():
     k0 = r.keep; r.run(3000); ok("stopped: no flashing, no keep-alive", not r.lit and r.keep == k0, (r.lit[:4], r.keep))
     tap(); r.lit.clear(); r.run(2000)
     on = [t for t, c in r.lit if c != 0]; off = [t for t, c in r.lit if c == 0]
-    ok("tap: 5 Hz = 10 flashes in 2 s, white, each 50 ms (a quarter of 200 ms; the first 40, the timer runs every 10 ms)", len(on) == 10 and all(c == 0xffff for t, c in r.lit if c) and all(40 <= b - a <= 50 for a, b in zip(on, off)) and [b - a for a, b in zip(on, off)][1:] == [50] * 9, r.lit[:6])
+    ok("tap: 5 Hz = 10 flashes in 2 s (the 11th starts at exactly 2.00 s), white, each 50 ms (a quarter of 200 ms; the first 40, the timer runs every 10 ms)", len(on) == 11 and all(c == 0xffff for t, c in r.lit if c) and all(40 <= b - a <= 50 for a, b in zip(on, off)) and [b - a for a, b in zip(on, off)][1:] == [50] * 9, r.lit[:6])
     ok("... texts hidden while flashing, keep-alive at the start, then once a second", r.hidden(r.labels(light)[0]) and r.keep - k0 == 3, r.keep - k0)
     r.y = 200; r.ev(light, PRESSED); r.y = 100; r.ev(light, PRESSING); r.click(light); r.lit.clear(); r.run(1000)
     on = [t for t, c in r.lit if c]
