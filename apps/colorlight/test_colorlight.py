@@ -7,7 +7,8 @@
     python3 -I apps/colorlight/test_colorlight.py
 
 Checks the page, tap = next colour, hold = palette (the release is not a tap), back closes the palette first, picking a swatch, the rainbow, the screen keep-alive, the name hiding,
-the save 3 s after a change, destroy (state freed, file written) and the restore on reopen. Limits of the emulator: no real display, touch or timing; the timer is called by hand."""
+the save 3 s after a change, destroy (state freed, file written) and the restore on reopen; brightness by dragging up/down: the stock helpers run for real, the display HAL entry and the
+settings store (KV 0x110) are replaced by recorders, so the test sees the levels sent to the display and that the user's setting is written back unchanged on exit. Limits of the emulator: no real display, touch or timing; the timer is called by hand."""
 import os, struct, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "src", "emu"))
@@ -16,7 +17,10 @@ from rig import Rig as _Rig, A
 IMG = os.path.join(ROOT, "local/re/main-hubtest.bin")
 F3X = os.path.join(ROOT, "build/f3x/colorlight.f3x")
 SAV = "/user/colorlight.sav"
-PRESSED, LONG = 1, 5
+PRESSED, PRESSING, LONG = 1, 2, 5
+MAGIC = 0x4c4f4332
+HAL_TABLE = 0x200f754c                                                        # the display HAL table; entry +0xc sets the brightness
+USER_BRI = 130                                                                # the user's saved brightness in the fake settings store
 NAMES = ["White", "Warm white", "Amber", "Yellow", "Lime", "Green", "Teal", "Cyan", "Ice blue", "Blue", "Purple", "Magenta", "Pink", "Red", "Night red", "Rainbow"]
 
 
@@ -24,7 +28,20 @@ class Rig(_Rig):
     def __init__(self):
         super().__init__(IMG); self.keep = 0
         self.e.hook(0x2c224f2c, self._keep)                                    # wm_touch_keepalive
+        self.hal = []; self.kvw = []; self.y = 200
+        fn = self.e.alloc(8); self.e.write_code(fn, b"\x70\x47\x70\x47"); self.e.hook(fn, lambda em: self.hal.append(em.arg(0)) or 0)   # bx lr, recorded
+        self.e.w32(HAL_TABLE + 0xc, fn | 1)
+        self.e.hook(0x2c0ea3c8, self._kv_read); self.e.hook(0x2c0ea438, self._kv_write)
+        self.e.hook(0x2c279310, self._point)                                   # lv_indev_get_point: the finger at (128, self.y)
     def _keep(self, em): self.keep += 1; return 0
+    def _kv_read(self, em):
+        rec = bytearray(28); struct.pack_into("<I", rec, 8, USER_BRI); self.e.write(em.arg(1), bytes(rec)); return 0
+    def _kv_write(self, em): self.kvw.append((em.arg(0), bytes(self.e.read(em.arg(1), em.arg(2))))); return 0
+    def _point(self, em): self.e.w32(em.arg(1), 128); self.e.w32(em.arg(1) + 4, self.y); return 0
+    def drag(self, o, ys):
+        self.y = ys[0]; self.ev(o, PRESSED)
+        for y in ys[1:]: self.y = y; self.ev(o, PRESSING)
+        self.click(o)
     def create(self):
         scr = super().create(); self.list = self.children(scr)[1]; return scr
     def root(self): k = self.children(self.scr); return k[2] if len(k) > 2 else None
@@ -50,6 +67,7 @@ def main():
     ok("first open: White, with the hint", r.text(name) == "White" and not r.hidden(name) and not r.hidden(hint), (r.text(name), r.text(hint)))
     ok("the palette has 16 swatches, RGB and Close", len(rings) == 16 and "RGB" in r.alltext(ov) and "Close" in r.alltext(close), r.alltext(ov))
     ok("the screen keep-alive was called on open", r.keep >= 1, r.keep)
+    ok("first open: full brightness through the stock helper (one HAL call with 255), the setting untouched", r.hal == [255] and not r.kvw, (r.hal, r.kvw))
 
     r.calls.clear(); r.ev(light, PRESSED); r.click(light)
     ok("a tap gives the next colour, a short buzz, and hides the hint", r.text(name) == "Warm white" and ("motor", 1, 1) in r.calls and r.hidden(hint), (r.text(name), r.calls))
@@ -63,7 +81,7 @@ def main():
     ok("the timer calls the keep-alive about once a second (2.08 s of ticks)", r.keep - k0 == 2, r.keep - k0)
     ok("the name hides after 1.5 s", r.hidden(name))
     for _ in range(20): r.tick += 80; r.timer_cb()
-    ok("the colour is saved 3 s after the last change (magic, index 0)", r.files.get(SAV) == struct.pack("<II", 0x4c4f4331, 0), r.files.get(SAV))
+    ok("the colour is saved 3 s after the last change (magic, colour 0, brightness 10)", r.files.get(SAV) == struct.pack("<III", MAGIC, 0, 10), r.files.get(SAV))
 
     # hold: the palette; the release is not a tap; back closes the palette and stays in the app
     r.calls.clear(); r.ev(light, PRESSED); r.ev(light, LONG); r.click(light)
@@ -84,19 +102,40 @@ def main():
     r.ev(light, PRESSED); r.ev(light, LONG); r.click(light); r.click(r.children(rings[14])[0])
     ok("Night red picked", r.text(name) == "Night red", r.text(name))
 
+    # brightness: drag on the light, 28 px a step (y grows downwards: finger down = darker), 10 levels 30..255; the release after a drag is not a tap
+    bar = [k for k in r.children(light) if r.children(k) and not r.labels(k)][0]
+    r.hal.clear(); r.calls.clear(); r.drag(light, [200, 215, 230, 256])
+    ok("a drag down of 56 px: two steps darker (HAL 230, 205), 'Brightness' and the bar show", r.hal == [230, 205] and r.text(name) == "Brightness" and not r.hidden(name) and not r.hidden(bar), (r.hal, r.text(name), r.hidden(bar)))
+    ok("... the release after the drag is not a tap (no colour change, no buzz), the setting is untouched", r.text(name) == "Brightness" and not any(c[0] == "motor" for c in r.calls) and not r.kvw, (r.text(name), r.calls))
+    r.hal.clear(); r.drag(light, [300, 200])
+    ok("a drag up of 100 px: brighter, stopping at the top (HAL 230, 255)", r.hal == [230, 255], r.hal)
+    r.hal.clear(); r.drag(light, [0, 400])
+    ok("a long drag down: every level to the bottom, 30 last", r.hal == [230, 205, 180, 155, 130, 105, 80, 55, 30], r.hal)
+    r.hal.clear(); r.drag(light, [200, 120, 0])
+    ok("back up 200 px: 7 steps in one move (55 .. 205)", r.hal == [55, 80, 105, 130, 155, 180, 205], r.hal)
+    r.hal.clear(); r.calls.clear(); r.drag(light, [200, 205])
+    ok("a press that moves 5 px is still a tap: next colour (Night red -> Rainbow), buzz, no brightness change", r.text(name) == "Rainbow" and ("motor", 1, 1) in r.calls and not r.hal, (r.text(name), r.hal))
+    r.y = 200; r.ev(light, PRESSED); r.y = 260; r.ev(light, PRESSING); r.ev(light, LONG); r.click(light)
+    ok("a slow drag that reaches the long-press time does not open the palette", r.hidden(ov) and r.text(name) == "Brightness", (r.hidden(ov), r.text(name)))
+    for _ in range(20): r.tick += 80; r.timer_cb()
+    ok("the name and the bar hide after 1.5 s", r.hidden(name) and r.hidden(bar))
+
     # leave before the 3 s save: destroy writes the file and frees the state
-    st = r.app_state(); r.freed.clear(); nw = len(r.writes); r.gesture(2)
+    r.ev(light, PRESSED); r.ev(light, LONG); r.click(light); r.click(r.children(rings[14])[0])
+    st = r.app_state(); r.freed.clear(); nw = len(r.writes); r.hal.clear(); r.kvw.clear(); r.gesture(2)
     ok("back with the palette closed leaves the app: state freed", r.root() is None and r.app_state() == 0 and st in r.freed, [hex(x) for x in r.freed])
-    ok("destroy flushed the unsaved choice once (Night red = 14)", len(r.writes) == nw + 1 and r.files.get(SAV) == struct.pack("<II", 0x4c4f4331, 14), r.files.get(SAV))
+    ok("destroy flushed the unsaved choice once (Night red = 14, brightness 6)", len(r.writes) == nw + 1 and r.files.get(SAV) == struct.pack("<III", MAGIC, 14, 6), r.files.get(SAV))
+    rec = bytearray(28); struct.pack_into("<I", rec, 8, USER_BRI)
+    ok("destroy put back the user's brightness: the stock restore wrote KV 0x110 unchanged and set the display to it", r.kvw == [(0x110, bytes(rec))] and r.hal == [USER_BRI], (r.kvw, r.hal))
     k0 = r.keep
     root, light, ov, name, hint, rings, close = open_app()
-    ok("reopened, it restores Night red", r.text(name) == "Night red", r.text(name))
+    ok("reopened, it restores Night red and brightness 6 (HAL 155)", r.text(name) == "Night red" and r.hal[-1] == 155, (r.text(name), r.hal))
     r.gesture(2)
-    for bad in (b"junk", struct.pack("<II", 0x4c4f4331, 99), struct.pack("<II", 0x12345678, 3)):
+    for bad in (b"junk", struct.pack("<III", MAGIC, 99, 5), struct.pack("<III", MAGIC, 3, 11), struct.pack("<III", MAGIC, 3, 0), struct.pack("<II", 0x4c4f4331, 3)):
         r.files[SAV] = bad; root, light, ov, name, hint, rings, close = open_app()
-        ok("a damaged save file is ignored (White)", r.text(name) == "White", (bad, r.text(name))); r.gesture(2)
-    open_app(); st = r.app_state(); r.freed.clear(); e.call(A["obj_del"], scr)
-    ok("deleting the window with the app open frees its state", st in r.freed, [hex(x) for x in r.freed])
+        ok("a damaged or old save file is ignored (White, full brightness)", r.text(name) == "White" and r.hal[-1] == 255, (bad, r.text(name), r.hal[-1:])); r.gesture(2)
+    open_app(); st = r.app_state(); r.freed.clear(); r.hal.clear(); e.call(A["obj_del"], scr)
+    ok("deleting the window with the app open frees its state and restores the brightness", st in r.freed and r.hal == [USER_BRI], ([hex(x) for x in r.freed], r.hal))
     print("%d/%d passed" % (sum(res), len(res))); return 0 if all(res) else 1
 
 

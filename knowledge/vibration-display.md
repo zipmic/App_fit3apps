@@ -31,8 +31,16 @@ If you disable screen-off, **always restore it in `destroy`** (and in every exit
 | `kv_display_brightness_get 0x2c0e4570` | reads the brightness setting (KV `0x110`, field `+8`) | DISASM (likely); signature not established |
 | `kv_display_brightness_set 0x2c0e44c4` | **writes the persistent setting** then calls the display HAL; used by the stock Flashlight (`0x2c1f0446`) | DISASM (likely); class `caution` |
 
-No transient (non-persistent) brightness call is known. Changing brightness from an app changes the user's setting: if you ever do it, read the old value first and restore it in `destroy`,
-and verify the signature in the disassembly before the first call. The stock Flashlight window (`app_flashlight_init 0x2c1f090c`) is the reference to study.
+**Transient brightness (2026-12-15, own disassembly, apps/colorlight):** the stock Flashlight does not change the setting while it runs. It uses two small helpers:
+
+| Function | Effect | Tier |
+|---|---|---|
+| `flashlight_brightness_apply 0x2c1f0454` `u32(u32 v)` | v 0..255 -> one of 10 levels `30 + 25*(n-1)`, passed to the display HAL entry `*(0x200f754c + 0xc)`; returns the level. No KV access | DISASM + EMU (`apps/colorlight/test_colorlight.py`) |
+| `flashlight_brightness_restore 0x2c1f0446` `void(void)` | `kv_display_brightness_set(kv_display_brightness_get())`: the saved value back on the display; the KV record is written unchanged. The Flashlight's delete path calls it | DISASM + EMU |
+
+`kv_display_brightness_set 0x2c0e44c4` is `void(u32 level)`: reads KV `0x110` (28 bytes), stores `level` at `+8`, writes the record, then calls the same HAL entry; `kv_display_brightness_get 0x2c0e4570`
+returns `+8`. `0x2c0e4520` is the same set without the HAL call. Pattern for an app: `flashlight_brightness_apply` while open, `flashlight_brightness_restore` in `destroy` (Color Light does this).
+Not yet known: whether the firmware re-applies the saved brightness when the screen wakes while an app is open.
 
 ## Display facts
 

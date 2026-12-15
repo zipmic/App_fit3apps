@@ -3,30 +3,42 @@
  *
  * The whole screen is one colour and the screen is kept on while the app is open.
  * - Tap anywhere: the next colour (its name shows for 1.5 s).
+ * - Drag up / down: brightness, 10 steps like the stock Flashlight (a bar shows the level).
  * - Hold: a palette of 16 swatches (15 colours and "Rainbow", a slow colour cycle); tap one to pick it. Back or "Close" closes the palette.
  * - Swipe right (back) leaves the app, like every app of the hub.
- * The chosen colour is kept in /user/colorlight.sav, written 3 s after the last change and when the app closes.
+ * The colour and the brightness are kept in /user/colorlight.sav, written 3 s after the last change and when the app closes.
  *
- * Brightness is not changed: the only known call writes the user's persistent setting and its signature is not established (knowledge/vibration-display.md).
- * For the brightest light, turn the watch's brightness up first. */
+ * Brightness works as in the stock Flashlight: flashlight_brightness_apply changes the display only, and destroy calls flashlight_brightness_restore, the Flashlight's own exit
+ * path, which puts back the user's saved brightness (knowledge/functions.csv, knowledge/vibration-display.md). The user's setting is never changed. */
 #include "ui.h"
 
 /* knowledge/functions.csv 0x2c224f2c wm_touch_keepalive, void(void): resets the screen-off timer like a touch; nothing to restore (docs/details.md section 4) */
 #define wm_touch_keepalive() F(0x2c224f2c, void, (void))()
+/* knowledge/functions.csv 0x2c1f0454 / 0x2c1f0446: the stock Flashlight's brightness helpers (own disassembly, tier DISASM) */
+#define fl_bri_apply(v) F(0x2c1f0454, u32, (u32))(v)
+#define fl_bri_restore() F(0x2c1f0446, void, (void))()
+/* knowledge/functions.csv 0x2c279310 lv_indev_get_point(indev, lv_point_t *): two 32-bit coordinates */
+#define lv_indev_get_point(i, p) F(0x2c279310, void, (lv_indev_t *, i32 *))(i, p)
 
+#define EV_PRESSING 2
 #define CL_PATH "/user/colorlight.sav"
-#define CL_MAGIC 0x4c4f4331u                                      /* "1COL" */
+#define CL_MAGIC 0x4c4f4332u                                      /* "2COL": colour + brightness */
 #define CL_N 16                                                   /* 15 colours + rainbow */
 #define CL_RAINBOW 15
 #define CL_TICK_MS 80
 #define CL_NAME_MS 1500
+#define CL_BRI_MAX 10
+#define CL_STEP_PX 28                                             /* drag distance per brightness step: the 10 steps take 252 px */
+#define CL_MOVE_PX 12                                             /* a press that moved more than this is a drag, not a tap */
+#define CL_BAR_W 150
 
-typedef struct { u32 magic; u32 idx; } ClFile;
+typedef struct { u32 magic; u32 idx; u32 bri; } ClFile;
 typedef struct {
-    u32 idx, name_t, dirty_t, keep_t;
+    u32 idx, bri, name_t, dirty_t, keep_t;
+    i32 y0, ystart;                                                /* drag anchor and start */
     u8 dirty, name_on, overlay, longpress;
-    u8 hue, pad[3];                                                /* rainbow position 0..191 */
-    lv_obj_t *light, *l_name, *l_hint, *ov, *b_close;
+    u8 dragged, hue, pad[2];                                       /* hue: rainbow position 0..191 */
+    lv_obj_t *light, *l_name, *l_hint, *bar, *bar_fill, *ov, *b_close;
     lv_obj_t *ring[CL_N], *sw[CL_N], *l_rgb;
     lv_timer_t *timer;
     char t_name[TXT_MAX];
@@ -63,36 +75,57 @@ static u16 cl_color(Cl *s) { return s->idx == CL_RAINBOW ? cl_hue(s->hue) : CL_C
 
 static void cl_flush(Cl *s) {
     if (!s->dirty) return;
-    s->dirty = 0; ClFile f; f.magic = CL_MAGIC; f.idx = s->idx; blob_save(CL_PATH, &f, sizeof f);
+    s->dirty = 0; ClFile f; f.magic = CL_MAGIC; f.idx = s->idx; f.bri = s->bri; blob_save(CL_PATH, &f, sizeof f);
 }
+static void cl_changed(Cl *s) { s->dirty = 1; s->dirty_t = lv_tick_get(); }
 static void cl_paint(Cl *s) {
     u16 c = cl_color(s), ink = cl_ink(c);
     set_bg_color(s->light, c);
-    set_text_color(s->l_name, ink); set_text_color(s->l_hint, ink);
+    set_text_color(s->l_name, ink); set_text_color(s->l_hint, ink); set_bg_color(s->bar_fill, ink);
 }
-static void cl_show_name(Cl *s) {
-    set_txt(s->l_name, s->t_name, CL_NAME[s->idx]);
+static void cl_show(Cl *s, const char *text, int bar) {
+    set_txt(s->l_name, s->t_name, text);
     lv_obj_clear_flag(s->l_name, FL_HIDDEN);
+    if (bar) lv_obj_clear_flag(s->bar, FL_HIDDEN); else lv_obj_add_flag(s->bar, FL_HIDDEN);
     s->name_on = 1; s->name_t = lv_tick_get();
 }
 static void cl_mark(Cl *s) { for (u32 i = 0; i < CL_N; i++) set_bg_color(s->ring[i], i == s->idx ? C_BTN : C_BLACK); }
 static void cl_select(Cl *s, u32 idx) {
-    s->idx = idx; s->dirty = 1; s->dirty_t = lv_tick_get();
+    s->idx = idx; cl_changed(s);
     lv_obj_add_flag(s->l_hint, FL_HIDDEN);
-    cl_paint(s); cl_show_name(s); cl_mark(s);
+    cl_paint(s); cl_show(s, CL_NAME[s->idx], 0); cl_mark(s);
+}
+/* level 1..10 -> the value the stock helper maps back to that level (30, 55, .., 255) */
+static void cl_bri_apply(Cl *s) { fl_bri_apply(30u + 25u * (s->bri - 1u)); }
+static void cl_bri_step(Cl *s, int up) {
+    if (up ? s->bri >= CL_BRI_MAX : s->bri <= 1) return;
+    s->bri = up ? s->bri + 1 : s->bri - 1; cl_changed(s);
+    cl_bri_apply(s);
+    lv_obj_set_width(s->bar_fill, (i32)(CL_BAR_W * s->bri / CL_BRI_MAX));
+    lv_obj_add_flag(s->l_hint, FL_HIDDEN);
+    cl_show(s, "Brightness", 1);
 }
 static void cl_overlay(Cl *s, int on) {
     s->overlay = (u8)on;
     if (on) { cl_mark(s); lv_obj_clear_flag(s->ov, FL_HIDDEN); } else lv_obj_add_flag(s->ov, FL_HIDDEN);
 }
+static i32 cl_touch_y(void) { i32 p[2]; p[0] = p[1] = 0; lv_indev_get_point(lv_indev_get_act(), p); return p[1]; }
 
-/* the full-screen light: tap = next colour, hold = palette */
+/* the full-screen light: tap = next colour, drag up/down = brightness, hold = palette */
 static void cl_light_ev(lv_event_t *e) {
     Cl *s = (Cl *)lv_event_get_user_data(e); u32 code = lv_event_get_code(e);
-    if (code == EV_PRESSED) { s->longpress = 0; return; }
-    if (code == EV_LONG_PRESSED) { if (!s->overlay) { s->longpress = 1; cl_overlay(s, 1); motor_once(1, 1); } return; }
+    if (code == EV_PRESSED) { s->longpress = 0; s->dragged = 0; s->y0 = s->ystart = cl_touch_y(); return; }
+    if (code == EV_PRESSING) {
+        if (s->overlay) return;
+        i32 y = cl_touch_y(), d = y - s->ystart;
+        if (d > CL_MOVE_PX || d < -CL_MOVE_PX) s->dragged = 1;
+        while (y <= s->y0 - CL_STEP_PX) { s->y0 -= CL_STEP_PX; cl_bri_step(s, 1); }      /* finger up: brighter */
+        while (y >= s->y0 + CL_STEP_PX) { s->y0 += CL_STEP_PX; cl_bri_step(s, 0); }
+        return;
+    }
+    if (code == EV_LONG_PRESSED) { if (!s->overlay && !s->dragged) { s->longpress = 1; cl_overlay(s, 1); motor_once(1, 1); } return; }
     if (code != EV_CLICKED) return;
-    if (s->longpress) { s->longpress = 0; return; }                /* the release that ends a hold is not a tap */
+    if (s->longpress || s->dragged) { s->longpress = 0; s->dragged = 0; return; }   /* the release that ends a hold or a drag is not a tap */
     if (s->overlay) return;
     cl_select(s, (s->idx + 1u) % CL_N); motor_once(1, 1);
 }
@@ -110,18 +143,22 @@ static void cl_tick(lv_timer_t *t) {
     Cl *s = (Cl *)timer_user_data(t); u32 now = lv_tick_get();
     if (now - s->keep_t >= 1000u) { s->keep_t = now; wm_touch_keepalive(); }   /* keep the screen on while the app is open */
     if (s->idx == CL_RAINBOW) { s->hue = (u8)(s->hue >= 190 ? 0 : s->hue + 2); if (!s->overlay) cl_paint(s); }
-    if (s->name_on && now - s->name_t > CL_NAME_MS) { s->name_on = 0; lv_obj_add_flag(s->l_name, FL_HIDDEN); }
+    if (s->name_on && now - s->name_t > CL_NAME_MS) { s->name_on = 0; lv_obj_add_flag(s->l_name, FL_HIDDEN); lv_obj_add_flag(s->bar, FL_HIDDEN); }
     if (s->dirty && now - s->dirty_t > 3000u) cl_flush(s);
 }
 
 static void *cl_create(lv_obj_t *root) {
     Cl *s = (Cl *)app_malloc(sizeof(Cl)); if (!s) return 0;
-    fill8(s, 0, sizeof(Cl));
-    ClFile f; if (blob_load(CL_PATH, &f, sizeof f) && f.magic == CL_MAGIC && f.idx < CL_N) s->idx = f.idx;
+    fill8(s, 0, sizeof(Cl)); s->bri = CL_BRI_MAX;
+    ClFile f;
+    if (blob_load(CL_PATH, &f, sizeof f) && f.magic == CL_MAGIC && f.idx < CL_N && f.bri >= 1 && f.bri <= CL_BRI_MAX) { s->idx = f.idx; s->bri = f.bri; }
 
     s->light = mk_box(root, 0, 0, SCREEN_W, SCREEN_H, 0, CL_COL[0]);
     lv_obj_add_event_cb(s->light, cl_light_ev, 0, s);
     s->l_name = mk_text(s->light, 0, 170, SCREEN_W, FT_NAME, C_BLACK, ALIGN_CENTER, "");
+    s->bar = mk_box(s->light, (SCREEN_W - CL_BAR_W) / 2, 224, CL_BAR_W, 14, 7, 0x8410); lv_obj_clear_flag(s->bar, FL_CLICKABLE);
+    s->bar_fill = mk_box(s->bar, 0, 0, (i32)(CL_BAR_W * s->bri / CL_BRI_MAX), 14, 7, C_BLACK); lv_obj_clear_flag(s->bar_fill, FL_CLICKABLE);
+    lv_obj_add_flag(s->bar, FL_HIDDEN);
     s->l_hint = mk_text(s->light, 0, 360, SCREEN_W, FT_SMALL, C_BLACK, ALIGN_CENTER, "Tap: next  Hold: colours");
 
     s->ov = mk_box(root, 0, 0, SCREEN_W, SCREEN_H, 0, C_BLACK);
@@ -135,7 +172,8 @@ static void *cl_create(lv_obj_t *root) {
     s->b_close = mk_pill(s->ov, 6, 344, 244, "Close", 0, cl_ov_ev, s);
     lv_obj_add_flag(s->ov, FL_HIDDEN);
 
-    cl_paint(s); cl_show_name(s);
+    cl_paint(s); cl_show(s, CL_NAME[s->idx], 0);
+    cl_bri_apply(s);
     s->keep_t = lv_tick_get(); wm_touch_keepalive();
     s->timer = lv_timer_create(cl_tick, CL_TICK_MS, s);
     return s;
@@ -144,6 +182,7 @@ static int cl_back(void *st) { Cl *s = (Cl *)st; if (s->overlay) { cl_overlay(s,
 static void cl_destroy(void *st) {                                 /* widgets are already deleted: no LVGL calls here */
     Cl *s = (Cl *)st;
     if (s->timer) { lv_timer_del(s->timer); s->timer = 0; }
+    fl_bri_restore();                                              /* the user's saved brightness, as the stock Flashlight does on exit */
     cl_flush(s); app_free(s);
 }
 APP_EXPORT(colorlight, "Color Light", 0, cl_create, cl_back, cl_destroy)
