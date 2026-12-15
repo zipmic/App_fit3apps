@@ -3,7 +3,7 @@
  *
  * The whole screen is one colour and the screen is kept on while the app is open.
  * - Tap anywhere: the next colour (its name shows for 1.5 s).
- * - Drag up / down: brightness, 10 steps like the stock Flashlight (a bar shows the level).
+ * - Drag up / down: brightness, 10 steps like the stock Flashlight (a vertical bar, filled from the bottom, shows the level).
  * - Hold: a palette of 16 swatches (15 colours and "Rainbow", a slow colour cycle); tap one to pick it. Back or "Close" closes the palette.
  * - Swipe right (back) leaves the app, like every app of the hub.
  * The colour and the brightness are kept in /user/colorlight.sav, written 3 s after the last change and when the app closes.
@@ -30,7 +30,11 @@
 #define CL_BRI_MAX 10
 #define CL_STEP_PX 28                                             /* drag distance per brightness step: the 10 steps take 252 px */
 #define CL_MOVE_PX 12                                             /* a press that moved more than this is a drag, not a tap */
-#define CL_BAR_W 150
+#define CL_BAR_W 64                                               /* the vertical brightness bar: a pill like the stock Flashlight's slider */
+#define CL_BAR_H 240
+#define CL_BAR_Y 92
+#define CL_NAME_Y 170                                             /* the colour name in the middle; "Brightness" goes above the bar */
+#define CL_BRI_Y 40
 
 typedef struct { u32 magic; u32 idx; u32 bri; } ClFile;
 typedef struct {
@@ -85,6 +89,7 @@ static void cl_paint(Cl *s) {
 }
 static void cl_show(Cl *s, const char *text, int bar) {
     set_txt(s->l_name, s->t_name, text);
+    lv_obj_set_pos(s->l_name, 0, bar ? CL_BRI_Y : CL_NAME_Y);
     lv_obj_clear_flag(s->l_name, FL_HIDDEN);
     if (bar) lv_obj_clear_flag(s->bar, FL_HIDDEN); else lv_obj_add_flag(s->bar, FL_HIDDEN);
     s->name_on = 1; s->name_t = lv_tick_get();
@@ -97,11 +102,15 @@ static void cl_select(Cl *s, u32 idx) {
 }
 /* level 1..10 -> the value the stock helper maps back to that level (30, 55, .., 255) */
 static void cl_bri_apply(Cl *s) { fl_bri_apply(30u + 25u * (s->bri - 1u)); }
+static void cl_bar_fill(Cl *s) {                                   /* filled from the bottom */
+    i32 h = (i32)(CL_BAR_H * s->bri / CL_BRI_MAX);
+    lv_obj_set_size(s->bar_fill, CL_BAR_W, h); lv_obj_set_pos(s->bar_fill, 0, CL_BAR_H - h);
+}
 static void cl_bri_step(Cl *s, int up) {
     if (up ? s->bri >= CL_BRI_MAX : s->bri <= 1) return;
     s->bri = up ? s->bri + 1 : s->bri - 1; cl_changed(s);
     cl_bri_apply(s);
-    lv_obj_set_width(s->bar_fill, (i32)(CL_BAR_W * s->bri / CL_BRI_MAX));
+    cl_bar_fill(s);
     lv_obj_add_flag(s->l_hint, FL_HIDDEN);
     cl_show(s, "Brightness", 1);
 }
@@ -155,9 +164,10 @@ static void *cl_create(lv_obj_t *root) {
 
     s->light = mk_box(root, 0, 0, SCREEN_W, SCREEN_H, 0, CL_COL[0]);
     lv_obj_add_event_cb(s->light, cl_light_ev, 0, s);
-    s->l_name = mk_text(s->light, 0, 170, SCREEN_W, FT_NAME, C_BLACK, ALIGN_CENTER, "");
-    s->bar = mk_box(s->light, (SCREEN_W - CL_BAR_W) / 2, 224, CL_BAR_W, 14, 7, 0x8410); lv_obj_clear_flag(s->bar, FL_CLICKABLE);
-    s->bar_fill = mk_box(s->bar, 0, 0, (i32)(CL_BAR_W * s->bri / CL_BRI_MAX), 14, 7, C_BLACK); lv_obj_clear_flag(s->bar_fill, FL_CLICKABLE);
+    s->l_name = mk_text(s->light, 0, CL_NAME_Y, SCREEN_W, FT_NAME, C_BLACK, ALIGN_CENTER, "");
+    s->bar = mk_box(s->light, (SCREEN_W - CL_BAR_W) / 2, CL_BAR_Y, CL_BAR_W, CL_BAR_H, CL_BAR_W / 2, 0x8410); lv_obj_clear_flag(s->bar, FL_CLICKABLE);
+    s->bar_fill = mk_box(s->bar, 0, 0, CL_BAR_W, CL_BAR_H, CL_BAR_W / 2, C_BLACK); lv_obj_clear_flag(s->bar_fill, FL_CLICKABLE);
+    cl_bar_fill(s);
     lv_obj_add_flag(s->bar, FL_HIDDEN);
     s->l_hint = mk_text(s->light, 0, 360, SCREEN_W, FT_SMALL, C_BLACK, ALIGN_CENTER, "Tap: next  Hold: colours");
 
