@@ -11,8 +11,9 @@ PRESSED, PRESSING, LONG = 1, 2, 5
 
 class Rig(_Rig):
     def __init__(self):
-        super().__init__(IMG); self.keep = 0; self.bri = []; self.y = 200; self.lit = []
-        self.e.hook(0x2c224f2c, lambda em: setattr(self, "keep", self.keep + 1) or 0)
+        super().__init__(IMG); self.so = 0; self.so_log = []; self.bri = []; self.y = 200; self.lit = []
+        self.e.hook(0x2c224d60, lambda em: (setattr(self, "so", em.arg(0)), self.so_log.append(em.arg(0))) and 0)
+        self.e.hook(0x2c224d6c, lambda em: self.so)
         self.e.hook(0x2c1f0454, lambda em: self.bri.append(em.arg(0)) or em.arg(0))
         self.e.hook(0x2c1f0446, lambda em: self.bri.append("restore") or 0)
         self.e.hook(0x2c279310, lambda em: (self.e.w32(em.arg(1), 128), self.e.w32(em.arg(1) + 4, self.y)) and 0)
@@ -37,11 +38,11 @@ def main():
     T = lambda: r.alltext(r.root())
     ok("opens stopped: title, 5 Hz White, hints, the warning; full brightness", "5 Hz  White" in T() and any("photosensitive" in x for x in T()) and r.bri == [255], (T(), r.bri))
     tap = lambda: (r.ev(light, PRESSED), r.click(light))
-    k0 = r.keep; r.run(3000); ok("stopped: no flashing, no keep-alive", not r.lit and r.keep == k0, (r.lit[:4], r.keep))
+    r.run(3000); ok("stopped: no flashing, screen-off untouched", not r.lit and r.so_log == [], (r.lit[:4], r.so_log))
     tap(); r.lit.clear(); r.run(2000)
     on = [t for t, c in r.lit if c != 0]; off = [t for t, c in r.lit if c == 0]
     ok("tap: 5 Hz = 10 flashes in 2 s (the 11th starts at exactly 2.00 s), white, each 50 ms (a quarter of 200 ms; the first 40, the timer runs every 10 ms)", len(on) == 11 and all(c == 0xffff for t, c in r.lit if c) and all(40 <= b - a <= 50 for a, b in zip(on, off)) and [b - a for a, b in zip(on, off)][1:] == [50] * 9, r.lit[:6])
-    ok("... texts hidden while flashing, keep-alive at the start, then once a second", r.hidden(r.labels(light)[0]) and r.keep - k0 == 3, r.keep - k0)
+    ok("... texts hidden while flashing, screen-off switched off once (1)", r.hidden(r.labels(light)[0]) and r.so_log == [1], r.so_log)
     r.y = 200; r.ev(light, PRESSED); r.y = 100; r.ev(light, PRESSING); r.click(light); r.lit.clear(); r.run(1000)
     on = [t for t, c in r.lit if c]
     ok("drag up 100 px: 3 steps faster, 8 Hz (8 flashes a second, 31 ms on)", len(on) == 8 and "8 Hz  White" in T(), (len(on), T()))
@@ -53,9 +54,13 @@ def main():
     r.lit.clear(); r.run(500); cols = [c for t, c in r.lit if c]
     ok("hold x4: Police, flashes alternate red and blue", "Police" in "".join(T()) and set(cols) == {0xf800, 0x001f} and all(a != b for a, b in zip(cols, cols[1:])), cols)
     ok("... the holds did not stop it", len(cols) == 5)
-    tap(); r.lit.clear(); k0 = r.keep; r.run(2000)
-    ok("tap: stopped, dark, texts back, no keep-alive", not r.lit and r.keep == k0 and not r.hidden(r.labels(light)[0]), (r.lit, r.keep - k0))
+    tap(); r.lit.clear(); r.run(2000)
+    ok("tap: stopped, dark, texts back, screen-off given back (0)", not r.lit and r.so_log[-1] == 0 and r.so == 0 and not r.hidden(r.labels(light)[0]), (r.lit, r.so_log))
+    tap(); r.tick += 10 * 60 * 1000 + 10; r.timer_cb(); r.lit.clear(); r.run(500)
+    ok("10 min without a touch: it stops by itself and gives screen-off back", not r.lit and r.so == 0 and not r.hidden(r.labels(light)[0]), (r.lit[:3], r.so_log))
+    tap(); r.run(100); r.so_log.clear()
     st = r.app_state(); code = max(a for a, n in r.sizes.items() if n >= 1800 and a != st); r.freed.clear(); r.bri.clear(); r.gesture(2)
+    ok("closing while flashing gives screen-off back (0)", r.so_log == [0] and r.so == 0, r.so_log)
     ok("back: destroy restored the user's brightness, freed state and code, saved 10 Hz Police", r.bri == ["restore"] and st in r.freed and code in r.freed and r.files.get("/user/strobe.sav") == struct.pack("<III", 0x31425453, 10, 4), (r.bri, r.files.get("/user/strobe.sav")))
     e.write(code, b"\xff\xde" * (r.sizes[code] // 2))
     try: r.tick += 5000; e.call(0x2c28a46c); f = None

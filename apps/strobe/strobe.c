@@ -5,11 +5,13 @@
  * - Hold: next colour (White, Red, Blue, Green, Police = red and blue in turn).
  * - Each flash is a quarter of the period (at least 30 ms), the rest is black. The phase comes from lv_tick_get differences, not from counting timer calls.
  * - Full brightness through the stock Flashlight's helper while the app is open; destroy puts the user's brightness back (flashlight_brightness_restore), as Color Light does.
- * - The screen is kept on (wm_touch_keepalive) only while it flashes; stopped, the watch sleeps as usual.
+ * - The screen-off check is switched off (wm_set_screen_off_disabled) only while it flashes, and given back as found when it stops and on closing; stopped, the watch
+ *   sleeps as usual. After 10 minutes without a touch it stops by itself (battery, and a strobe left running in a pocket).
  * Speed and colour are kept in /user/strobe.sav. */
 #include "ui.h"
 
-#define wm_touch_keepalive() F(0x2c224f2c, void, (void))()        /* knowledge/functions.csv; used by Color Light on the watch */
+#define wm_set_screen_off_disabled(v) F(0x2c224d60, void, (u32))(v) /* knowledge/functions.csv: wm+0xe7; always put the old value back */
+#define wm_get_screen_off_disabled() F(0x2c224d6c, u32, (void))()
 #define fl_bri_apply(v) F(0x2c1f0454, u32, (u32))(v)              /* knowledge/functions.csv: HW (Color Light) */
 #define fl_bri_restore() F(0x2c1f0446, void, (void))()
 #define lv_indev_get_point(i, p) F(0x2c279310, void, (lv_indev_t *, i32 *))(i, p)
@@ -22,10 +24,11 @@
 #define SB_POLICE 4
 #define SB_STEP_PX 28
 #define SB_MOVE_PX 12
+#define SB_IDLE_MS (10u * 60u * 1000u)
 
 typedef struct { u32 magic, hz, col; } SbFile;
 typedef struct {
-    u32 hz, col, t0, keep_t, info_t, dirty_t, flashes;
+    u32 hz, col, t0, touch_t, info_t, dirty_t, flashes, so_prev;
     i32 y0, ystart;
     u8 running, lit, longpress, dragged, info_on, dirty, pad[2];
     lv_obj_t *light, *l_title, *l_info, *l_hint, *l_warn;
@@ -56,15 +59,16 @@ static void sb_set_lit(Sb *s, int lit) {
     set_text_color(s->l_info, (lit && s->col != SB_POLICE && s->col != 2) ? C_BLACK : C_WHITE);
 }
 static void sb_start(Sb *s, int on) {
-    s->running = (u8)on; s->t0 = lv_tick_get(); s->flashes = 0;
+    if (on && !s->running) wm_set_screen_off_disabled(1);
+    else if (!on && s->running) wm_set_screen_off_disabled(s->so_prev);
+    s->running = (u8)on; s->t0 = s->touch_t = lv_tick_get(); s->flashes = 0;
     sb_texts(s, !on); sb_set_lit(s, 0);
-    if (on) { s->keep_t = s->t0; wm_touch_keepalive(); }
 }
 static i32 sb_touch_y(void) { i32 p[2]; p[0] = p[1] = 0; lv_indev_get_point(lv_indev_get_act(), p); return p[1]; }
 
 static void sb_ev(lv_event_t *e) {
     Sb *s = (Sb *)lv_event_get_user_data(e); u32 code = lv_event_get_code(e);
-    if (code == EV_PRESSED) { s->longpress = 0; s->dragged = 0; s->y0 = s->ystart = sb_touch_y(); return; }
+    if (code == EV_PRESSED) { s->touch_t = lv_tick_get(); s->longpress = 0; s->dragged = 0; s->y0 = s->ystart = sb_touch_y(); return; }
     if (code == EV_PRESSING) {
         i32 y = sb_touch_y(), d = y - s->ystart;
         if (d > SB_MOVE_PX || d < -SB_MOVE_PX) s->dragged = 1;
@@ -82,7 +86,7 @@ static void sb_tick(lv_timer_t *t) {
     if (s->running) {
         u32 period = 1000u / s->hz, on = period / 4u; if (on < 30u) on = 30u;
         sb_set_lit(s, (now - s->t0) % period < on);
-        if (now - s->keep_t >= 1000u) { s->keep_t = now; wm_touch_keepalive(); }   /* only while flashing */
+        if (now - s->touch_t > SB_IDLE_MS) { sb_start(s, 0); sb_info(s); }        /* 10 min untouched: stop, let the watch sleep */
     }
     if (s->info_on && now - s->info_t > 1500u) { s->info_on = 0; if (s->running) lv_obj_add_flag(s->l_info, FL_HIDDEN); }
     if (s->dirty && now - s->dirty_t > 3000u) sb_flush(s);
@@ -98,6 +102,7 @@ static void *sb_create(lv_obj_t *root) {
     s->l_hint = mk_text(s->light, 8, 250, SCREEN_W - 16, FT_SMALL, C_MUTED, ALIGN_CENTER, "Tap: start / stop\nDrag: speed  Hold: colour");
     s->l_warn = mk_text(s->light, 8, 330, SCREEN_W - 16, FT_SMALL, C_WARN, ALIGN_CENTER, "Flashing light: not for\nphotosensitive people");
     sb_info(s); s->info_on = 0;                                   /* stays while stopped */
+    s->so_prev = wm_get_screen_off_disabled();
     fl_bri_apply(255);
     s->timer = lv_timer_create(sb_tick, 10, s);
     return s;
@@ -106,6 +111,7 @@ static int sb_back(void *st) { (void)st; return 0; }
 static void sb_destroy(void *st) {
     Sb *s = (Sb *)st;
     if (s->timer) { lv_timer_del(s->timer); s->timer = 0; }
+    if (s->running) wm_set_screen_off_disabled(s->so_prev);
     fl_bri_restore();
     sb_flush(s); app_free(s);
 }

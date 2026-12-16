@@ -22,7 +22,14 @@ Guidelines: id 1 for every tap that changes something, id 4 for a completed acti
 | `wm_set_screen_off_disabled 0x2c224d60` `void(int on)` | 1 = the firmware never blanks the screen (wrist, face-down, timeout) until set back to 0 | DISASM; Workbench Level: HW-3P |
 | `wm_set_screen_timeout_s 0x2c224d3c` | sets the current timeout (wm+0xc0) | DISASM; changes system behaviour: caution |
 
-If you disable screen-off, **always restore it in `destroy`** (and in every exit path): otherwise the watch drains its battery with the screen on. Prefer the keepalive.
+If you disable screen-off, **always restore it in `destroy`** (and in every exit path): otherwise the watch drains its battery with the screen on.
+
+**The keep-alive is not enough on the watch (2026-12-16).** Color Light called `wm_touch_keepalive` every second and its screen still went off shortly after the last touch (user
+report). Why, from the disassembly: `wm_screen_off_check` turns the screen off when `tick - wm+0xb8` reaches `wm+0xc0` seconds, **or 4 s when `wm+0xb6` is set**, and the keep-alive
+only refreshes `+0xb8` while `+0xb6 == 0`; `wm_notify_lcd 0x2c227510` sets `+0xb6` for some wake reasons (a short "glance" timeout). The check returns at once when `wm+0xe7` is set.
+The stock Flashlight sets `wm_set_screen_timeout_s(300)` on opening and puts back `kv_display_timeout_get()` on closing (`0x2c1f0b5e`, `0x2c1f0cd0`).
+Pattern now used by Color Light and Strobe: read `wm_get_screen_off_disabled 0x2c224d6c` on opening, `wm_set_screen_off_disabled(1)` while the light is needed, give the old value
+back after 10 minutes without a touch (battery) and in `destroy`. Watch result pending.
 
 ## Brightness
 

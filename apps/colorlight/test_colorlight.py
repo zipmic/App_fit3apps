@@ -6,7 +6,7 @@
     python3 -I tools/f3x.py build apps/colorlight/colorlight.c
     python3 -I apps/colorlight/test_colorlight.py
 
-Checks the page, tap = next colour, hold = palette (the release is not a tap), back closes the palette first, picking a swatch, the rainbow, the screen keep-alive, the name hiding,
+Checks the page, tap = next colour, hold = palette (the release is not a tap), back closes the palette first, picking a swatch, the rainbow, the screen-off flag (set on opening, given back after 10 min untouched and on closing), the name hiding,
 the save 3 s after a change, destroy (state freed, file written) and the restore on reopen; brightness by dragging up/down: the stock helpers run for real, the display HAL entry and the
 settings store (KV 0x110) are replaced by recorders, so the test sees the levels sent to the display and that the user's setting is written back unchanged on exit. Limits of the emulator: no real display, touch or timing; the timer is called by hand."""
 import os, struct, sys
@@ -26,14 +26,14 @@ NAMES = ["White", "Warm white", "Amber", "Yellow", "Lime", "Green", "Teal", "Cya
 
 class Rig(_Rig):
     def __init__(self):
-        super().__init__(IMG); self.keep = 0
-        self.e.hook(0x2c224f2c, self._keep)                                    # wm_touch_keepalive
+        super().__init__(IMG); self.so = 0; self.so_log = []
+        self.e.hook(0x2c224d60, self._so_set); self.e.hook(0x2c224d6c, lambda em: self.so)   # wm_set/get_screen_off_disabled
         self.hal = []; self.kvw = []; self.y = 200
         fn = self.e.alloc(8); self.e.write_code(fn, b"\x70\x47\x70\x47"); self.e.hook(fn, lambda em: self.hal.append(em.arg(0)) or 0)   # bx lr, recorded
         self.e.w32(HAL_TABLE + 0xc, fn | 1)
         self.e.hook(0x2c0ea3c8, self._kv_read); self.e.hook(0x2c0ea438, self._kv_write)
         self.e.hook(0x2c279310, self._point)                                   # lv_indev_get_point: the finger at (128, self.y)
-    def _keep(self, em): self.keep += 1; return 0
+    def _so_set(self, em): self.so = em.arg(0); self.so_log.append(em.arg(0)); return 0
     def _kv_read(self, em):
         rec = bytearray(28); struct.pack_into("<I", rec, 8, USER_BRI); self.e.write(em.arg(1), bytes(rec)); return 0
     def _kv_write(self, em): self.kvw.append((em.arg(0), bytes(self.e.read(em.arg(1), em.arg(2))))); return 0
@@ -66,7 +66,7 @@ def main():
     ok("it opens: a full-screen light and a hidden palette", root is not None and r.app_state() != 0 and not r.hidden(light) and r.hidden(ov))
     ok("first open: White, with the hint", r.text(name) == "White" and not r.hidden(name) and not r.hidden(hint), (r.text(name), r.text(hint)))
     ok("the palette has 16 swatches, RGB and Close", len(rings) == 16 and "RGB" in r.alltext(ov) and "Close" in r.alltext(close), r.alltext(ov))
-    ok("the screen keep-alive was called on open", r.keep >= 1, r.keep)
+    ok("opening switches the screen-off check off (flag 1), having read the old value 0", r.so == 1 and r.so_log == [1], r.so_log)
     ok("first open: full brightness through the stock helper (one HAL call with 255), the setting untouched", r.hal == [255] and not r.kvw, (r.hal, r.kvw))
 
     r.calls.clear(); r.ev(light, PRESSED); r.click(light)
@@ -75,10 +75,8 @@ def main():
     ok("15 more taps... reach Rainbow", r.text(name) == "Rainbow", r.text(name))
     r.ev(light, PRESSED); r.click(light); ok("and wrap around to White", r.text(name) == "White", r.text(name))
 
-    # the timer: keep-alive once a second, the name hides after 1.5 s, the save after 3 s
-    k0 = r.keep
+    # the timer: the name hides after 1.5 s, the save after 3 s
     for _ in range(26): r.tick += 80; r.timer_cb()
-    ok("the timer calls the keep-alive about once a second (2.08 s of ticks)", r.keep - k0 == 2, r.keep - k0)
     ok("the name hides after 1.5 s", r.hidden(name))
     for _ in range(20): r.tick += 80; r.timer_cb()
     ok("the colour is saved 3 s after the last change (magic, colour 0, brightness 10)", r.files.get(SAV) == struct.pack("<III", MAGIC, 0, 10), r.files.get(SAV))
@@ -127,14 +125,20 @@ def main():
     for _ in range(20): r.tick += 80; r.timer_cb()
     ok("the name and the bar hide after 1.5 s", r.hidden(name) and r.hidden(bar))
 
+    # 10 minutes untouched: the flag goes back to what it was; a touch sets it again
+    r.so_log.clear(); r.tick += 10 * 60 * 1000 + 100; r.timer_cb()
+    ok("10 min without a touch: the screen-off check is given back (0), the light stays", r.so_log == [0] and r.app_state() != 0, r.so_log)
+    r.ev(light, PRESSED); ok("... the next touch switches it off again (1)", r.so_log == [0, 1], r.so_log)
+    r.click(light)
+
     # leave before the 3 s save: destroy writes the file and frees the state
     r.ev(light, PRESSED); r.ev(light, LONG); r.click(light); r.click(r.children(rings[14])[0])
     st = r.app_state(); r.freed.clear(); nw = len(r.writes); r.hal.clear(); r.kvw.clear(); r.gesture(2)
+    ok("closing gives the screen-off check back as found (0)", r.so == 0, r.so_log)
     ok("back with the palette closed leaves the app: state freed", r.root() is None and r.app_state() == 0 and st in r.freed, [hex(x) for x in r.freed])
     ok("destroy flushed the unsaved choice once (Night red = 14, brightness 6)", len(r.writes) == nw + 1 and r.files.get(SAV) == struct.pack("<III", MAGIC, 14, 6), r.files.get(SAV))
     rec = bytearray(28); struct.pack_into("<I", rec, 8, USER_BRI)
     ok("destroy put back the user's brightness: the stock restore wrote KV 0x110 unchanged and set the display to it", r.kvw == [(0x110, bytes(rec))] and r.hal == [USER_BRI], (r.kvw, r.hal))
-    k0 = r.keep
     root, light, ov, name, hint, rings, close = open_app()
     ok("reopened, it restores Night red and brightness 6 (HAL 155)", r.text(name) == "Night red" and r.hal[-1] == 155, (r.text(name), r.hal))
     r.gesture(2)

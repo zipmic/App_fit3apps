@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* apps/colorlight/colorlight.c: Color Light, a flashlight like the watch's own, in many colours.
  *
- * The whole screen is one colour and the screen is kept on while the app is open.
+ * The whole screen is one colour and the screen stays on while the app is open, up to 10 minutes after the last touch (then the watch may sleep as usual; a touch turns it
+ * back on). The screen-off check is switched off with wm_set_screen_off_disabled and the value found on opening is put back on closing (knowledge/vibration-display.md):
+ * wm_touch_keepalive alone is not enough on the watch, it is ignored after some kinds of wake.
  * - Tap anywhere: the next colour (its name shows for 1.5 s).
  * - Drag up / down: brightness, 10 steps like the stock Flashlight (a vertical bar, filled from the bottom, shows the level).
  * - Hold: a palette of 16 swatches (15 colours and "Rainbow", a slow colour cycle); tap one to pick it. Back or "Close" closes the palette.
@@ -12,8 +14,9 @@
  * path, which puts back the user's saved brightness (knowledge/functions.csv, knowledge/vibration-display.md). The user's setting is never changed. */
 #include "ui.h"
 
-/* knowledge/functions.csv 0x2c224f2c wm_touch_keepalive, void(void): resets the screen-off timer like a touch; nothing to restore (docs/details.md section 4) */
-#define wm_touch_keepalive() F(0x2c224f2c, void, (void))()
+/* knowledge/functions.csv 0x2c224d60 / 0x2c224d6c: wm+0xe7, non-zero = the window manager never turns the screen off by timeout. Always put the old value back in destroy. */
+#define wm_set_screen_off_disabled(v) F(0x2c224d60, void, (u32))(v)
+#define wm_get_screen_off_disabled() F(0x2c224d6c, u32, (void))()
 /* knowledge/functions.csv 0x2c1f0454 / 0x2c1f0446: the stock Flashlight's brightness helpers (own disassembly, tier DISASM) */
 #define fl_bri_apply(v) F(0x2c1f0454, u32, (u32))(v)
 #define fl_bri_restore() F(0x2c1f0446, void, (void))()
@@ -30,6 +33,7 @@
 #define CL_BRI_MAX 10
 #define CL_STEP_PX 28                                             /* drag distance per brightness step: the 10 steps take 252 px */
 #define CL_MOVE_PX 12                                             /* a press that moved more than this is a drag, not a tap */
+#define CL_AWAKE_MS (10u * 60u * 1000u)                              /* the screen stays on this long after the last touch */
 #define CL_BAR_W 64                                               /* the vertical brightness bar: a pill like the stock Flashlight's slider */
 #define CL_BAR_H 240
 #define CL_BAR_Y 92
@@ -38,10 +42,10 @@
 
 typedef struct { u32 magic; u32 idx; u32 bri; } ClFile;
 typedef struct {
-    u32 idx, bri, name_t, dirty_t, keep_t;
+    u32 idx, bri, name_t, dirty_t, touch_t, so_prev;              /* so_prev: the screen-off flag found on opening */
     i32 y0, ystart;                                                /* drag anchor and start */
     u8 dirty, name_on, overlay, longpress;
-    u8 dragged, hue, pad[2];                                       /* hue: rainbow position 0..191 */
+    u8 dragged, hue, awake, pad;                                   /* awake: screen-off is disabled by us now */                                       /* hue: rainbow position 0..191 */
     lv_obj_t *light, *l_name, *l_hint, *bar, *bar_fill, *ov, *b_close;
     lv_obj_t *ring[CL_N], *sw[CL_N], *l_rgb;
     lv_timer_t *timer;
@@ -118,12 +122,16 @@ static void cl_overlay(Cl *s, int on) {
     s->overlay = (u8)on;
     if (on) { cl_mark(s); lv_obj_clear_flag(s->ov, FL_HIDDEN); } else lv_obj_add_flag(s->ov, FL_HIDDEN);
 }
+static void cl_awake(Cl *s, int on) {
+    if (on) { s->touch_t = lv_tick_get(); if (!s->awake) { s->awake = 1; wm_set_screen_off_disabled(1); } }
+    else if (s->awake) { s->awake = 0; wm_set_screen_off_disabled(s->so_prev); }
+}
 static i32 cl_touch_y(void) { i32 p[2]; p[0] = p[1] = 0; lv_indev_get_point(lv_indev_get_act(), p); return p[1]; }
 
 /* the full-screen light: tap = next colour, drag up/down = brightness, hold = palette */
 static void cl_light_ev(lv_event_t *e) {
     Cl *s = (Cl *)lv_event_get_user_data(e); u32 code = lv_event_get_code(e);
-    if (code == EV_PRESSED) { s->longpress = 0; s->dragged = 0; s->y0 = s->ystart = cl_touch_y(); return; }
+    if (code == EV_PRESSED) { cl_awake(s, 1); s->longpress = 0; s->dragged = 0; s->y0 = s->ystart = cl_touch_y(); return; }
     if (code == EV_PRESSING) {
         if (s->overlay) return;
         i32 y = cl_touch_y(), d = y - s->ystart;
@@ -142,6 +150,7 @@ static void cl_light_ev(lv_event_t *e) {
 static void cl_ov_ev(lv_event_t *e) {
     Cl *s = (Cl *)lv_event_get_user_data(e); lv_obj_t *t = lv_event_get_target(e);
     if (lv_event_get_code(e) != EV_CLICKED) return;
+    cl_awake(s, 1);
     if (s->longpress) { s->longpress = 0; return; }
     if (t == s->b_close) { cl_overlay(s, 0); motor_once(1, 1); return; }
     for (u32 i = 0; i < CL_N; i++)
@@ -150,7 +159,7 @@ static void cl_ov_ev(lv_event_t *e) {
 
 static void cl_tick(lv_timer_t *t) {
     Cl *s = (Cl *)timer_user_data(t); u32 now = lv_tick_get();
-    if (now - s->keep_t >= 1000u) { s->keep_t = now; wm_touch_keepalive(); }   /* keep the screen on while the app is open */
+    if (s->awake && now - s->touch_t > CL_AWAKE_MS) cl_awake(s, 0);   /* 10 min untouched: let the watch sleep (battery); the next touch turns it back on */
     if (s->idx == CL_RAINBOW) { s->hue = (u8)(s->hue >= 190 ? 0 : s->hue + 2); if (!s->overlay) cl_paint(s); }
     if (s->name_on && now - s->name_t > CL_NAME_MS) { s->name_on = 0; lv_obj_add_flag(s->l_name, FL_HIDDEN); lv_obj_add_flag(s->bar, FL_HIDDEN); }
     if (s->dirty && now - s->dirty_t > 3000u) cl_flush(s);
@@ -184,7 +193,7 @@ static void *cl_create(lv_obj_t *root) {
 
     cl_paint(s); cl_show(s, CL_NAME[s->idx], 0);
     cl_bri_apply(s);
-    s->keep_t = lv_tick_get(); wm_touch_keepalive();
+    s->so_prev = wm_get_screen_off_disabled(); cl_awake(s, 1);
     s->timer = lv_timer_create(cl_tick, CL_TICK_MS, s);
     return s;
 }
@@ -192,6 +201,7 @@ static int cl_back(void *st) { Cl *s = (Cl *)st; if (s->overlay) { cl_overlay(s,
 static void cl_destroy(void *st) {                                 /* widgets are already deleted: no LVGL calls here */
     Cl *s = (Cl *)st;
     if (s->timer) { lv_timer_del(s->timer); s->timer = 0; }
+    wm_set_screen_off_disabled(s->so_prev);                        /* the screen-off behaviour as we found it */
     fl_bri_restore();                                              /* the user's saved brightness, as the stock Flashlight does on exit */
     cl_flush(s); app_free(s);
 }
