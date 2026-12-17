@@ -48,11 +48,12 @@ class AppRig(_Rig):
     def motors(self, kind=None): return [c for c in self.calls if c[0] == "motor" and (kind is None or c[1] == kind)]
     def close(self):
         """back gestures until the app is gone; returns (state, code block, freed) for the checks"""
-        st = self.app_state(); code = max(a for a, n in self.sizes.items() if n >= 1800 and a != st); self.freed.clear()
+        st = self.app_state(); self.freed.clear()
         for _ in range(4):
             if self.app_state() == 0 or self.root() is None: break
             self.gesture(2)
-        return st, code
+        other = [a for a in self.freed if a != st]                          # the hub frees the app's code block after destroy: the other block freed
+        return st, (max(other, key=lambda a: self.sizes.get(a, 0)) if other else 0)
     def unloaded_ok(self, code):
         self.e.write(code, b"\xff\xde" * (self.sizes[code] // 2))
         try: self.tick += 5000; self.e.call(0x2c28a46c); return None
