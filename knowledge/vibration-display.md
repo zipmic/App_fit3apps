@@ -49,6 +49,20 @@ back after 10 minutes without a touch (battery) and in `destroy`. Watch result p
 returns `+8`. `0x2c0e4520` is the same set without the HAL call. Pattern for an app: `flashlight_brightness_apply` while open, `flashlight_brightness_restore` in `destroy` (Color Light does this).
 Not yet known: whether the firmware re-applies the saved brightness when the screen wakes while an app is open.
 
+### Adaptive brightness overrides an app's level
+
+With **Adaptive brightness** on, a light-sensor timer sets the brightness from the room light (the sensor is an stk3aex ALS; the timer callback 0x2c1429c0 maps the reading to 10 levels
+and applies a new one when it changes). It overrides `flashlight_brightness_apply`: on the watch Color Light got dimmer after a while (user report 2026-12-17). The stock Flashlight's
+window handler (0x2c1f0b94) does this, and Color Light and Strobe now do the same [DISASM; emulator tests with the four functions replaced by recorders; watch test pending]:
+
+| step | call |
+|---|---|
+| opening (window message 0 in the Flashlight) | if `kv_adaptive_brightness_get 0x2c0e4150` (KV 0x110 byte 0 bit 1): remember `adaptive_brightness_running 0x2c14de74`, then `adaptive_brightness_stop 0x2c14deac`; set your level after it |
+| while open | if it runs again (a screen-on path starts it, 0x2c14b9c6), stop it again and re-apply your level |
+| closing (message 1) | `flashlight_brightness_restore`, then `adaptive_brightness_start 0x2c14df80` if the setting is still on and it ran on opening |
+
+`adaptive_brightness_stop` writes the brightness of its stored level with `kv_display_brightness_set` (KV 0x110 +8) when it stops a running timer: the stock Flashlight causes the same write.
+
 ## Display facts
 
 256 x 402, RGB565, two full-frame buffers (`0x32400` each); stock content 254 px wide. LCD on/off reach windows as event kinds 2/3 (`gui_lcd_event_handler 0x2c14b948`), not apps.

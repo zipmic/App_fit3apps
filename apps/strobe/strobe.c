@@ -7,6 +7,7 @@
  * - Full brightness through the stock Flashlight's helper while the app is open; destroy puts the user's brightness back (flashlight_brightness_restore), as Color Light does.
  * - The screen-off check is switched off (wm_set_screen_off_disabled) only while it flashes, and given back as found when it stops and on closing; stopped, the watch
  *   sleeps as usual. After 10 minutes without a touch it stops by itself (battery, and a strobe left running in a pocket).
+ * - Adaptive brightness (light sensor) is stopped while the app is open and started again on closing, as the stock Flashlight does (see apps/colorlight/colorlight.c).
  * Speed and colour are kept in /user/strobe.sav. */
 #include "ui.h"
 
@@ -14,6 +15,10 @@
 #define wm_get_screen_off_disabled() F(0x2c224d6c, u32, (void))()
 #define fl_bri_apply(v) F(0x2c1f0454, u32, (u32))(v)              /* knowledge/functions.csv: HW (Color Light) */
 #define fl_bri_restore() F(0x2c1f0446, void, (void))()
+#define kv_adaptive_brightness_get() F(0x2c0e4150, u32, (void))()  /* knowledge/functions.csv: DISASM, the stock Flashlight's pattern */
+#define adaptive_brightness_running() F(0x2c14de74, u32, (void))()
+#define adaptive_brightness_stop() F(0x2c14deac, u32, (void))()
+#define adaptive_brightness_start() F(0x2c14df80, u32, (void))()
 #define lv_indev_get_point(i, p) F(0x2c279310, void, (lv_indev_t *, i32 *))(i, p)
 
 #define EV_PRESSING 2
@@ -30,7 +35,7 @@ typedef struct { u32 magic, hz, col; } SbFile;
 typedef struct {
     u32 hz, col, t0, touch_t, info_t, dirty_t, flashes, so_prev;
     i32 y0, ystart;
-    u8 running, lit, longpress, dragged, info_on, dirty, pad[2];
+    u8 running, lit, longpress, dragged, info_on, dirty, als, pad;
     lv_obj_t *light, *l_title, *l_info, *l_hint, *l_warn;
     lv_timer_t *timer;
     char t_info[TXT_MAX];
@@ -83,6 +88,7 @@ static void sb_ev(lv_event_t *e) {
 }
 static void sb_tick(lv_timer_t *t) {
     Sb *s = (Sb *)timer_user_data(t); u32 now = lv_tick_get();
+    if (s->als && adaptive_brightness_running()) { adaptive_brightness_stop(); fl_bri_apply(255); }
     if (s->running) {
         u32 period = 1000u / s->hz, on = period / 4u; if (on < 30u) on = 30u;
         sb_set_lit(s, (now - s->t0) % period < on);
@@ -103,6 +109,7 @@ static void *sb_create(lv_obj_t *root) {
     s->l_warn = mk_text(s->light, 8, 330, SCREEN_W - 16, FT_SMALL, C_WARN, ALIGN_CENTER, "Flashing light: not for\nphotosensitive people");
     sb_info(s); s->info_on = 0;                                   /* stays while stopped */
     s->so_prev = wm_get_screen_off_disabled();
+    if (kv_adaptive_brightness_get()) { s->als = (u8)(adaptive_brightness_running() != 0); adaptive_brightness_stop(); }
     fl_bri_apply(255);
     s->timer = lv_timer_create(sb_tick, 10, s);
     return s;
@@ -113,6 +120,7 @@ static void sb_destroy(void *st) {
     if (s->timer) { lv_timer_del(s->timer); s->timer = 0; }
     if (s->running) wm_set_screen_off_disabled(s->so_prev);
     fl_bri_restore();
+    if (s->als && kv_adaptive_brightness_get()) adaptive_brightness_start();
     sb_flush(s); app_free(s);
 }
 APP_EXPORT(strobe, "Strobe", 0, sb_create, sb_back, sb_destroy)

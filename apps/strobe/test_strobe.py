@@ -17,6 +17,11 @@ class Rig(_Rig):
         self.e.hook(0x2c1f0454, lambda em: self.bri.append(em.arg(0)) or em.arg(0))
         self.e.hook(0x2c1f0446, lambda em: self.bri.append("restore") or 0)
         self.e.hook(0x2c279310, lambda em: (self.e.w32(em.arg(1), 128), self.e.w32(em.arg(1) + 4, self.y)) and 0)
+        self.adaptive = 0; self.als_run = 0; self.als_log = []                    # adaptive brightness: the setting, the sensor timer's flag, stop / start calls
+        self.e.hook(0x2c0e4150, lambda em: self.adaptive)
+        self.e.hook(0x2c14de74, lambda em: self.als_run)
+        self.e.hook(0x2c14deac, lambda em: (self.als_log.append("stop"), setattr(self, "als_run", 0)) and 0)
+        self.e.hook(0x2c14df80, lambda em: (self.als_log.append("start"), setattr(self, "als_run", 1)) and 0)
         self.e.hook(0x2c27d53c, self._bg)                                     # set_bg_color: record the light's colour, then do nothing (the colour itself is not read back)
     def _bg(self, em):
         if getattr(self, "light", None) == em.arg(0): self.lit.append((self.tick, em.arg(1) & 0xffff))
@@ -67,5 +72,12 @@ def main():
     except Exception as x: f = x
     ok("no callback into the unloaded code", f is None, f)
     r.click(r.children(r.list)[1]); ok("reopened: 10 Hz Police restored", "10 Hz  Police" in r.alltext(r.root()), r.alltext(r.root()))
+    ok("adaptive brightness off (all of the above): the sensor timer untouched", not r.als_log, r.als_log)
+    r.gesture(2); r.adaptive = 1; r.als_run = 1; r.bri.clear(); r.click(r.children(r.list)[1])
+    ok("adaptive on: opening stops the sensor timer, then full brightness", r.als_log == ["stop"] and r.bri == [255], (r.als_log, r.bri))
+    r.als_run = 1; r.run(20)
+    ok("... restarted behind our back: stopped again, full brightness again", r.als_log == ["stop", "stop"] and r.bri == [255, 255], (r.als_log, r.bri))
+    r.bri.clear(); r.gesture(2)
+    ok("... closing: the user's brightness, then the sensor timer started again", r.bri == ["restore"] and r.als_log[-1] == "start" and r.als_run == 1, (r.bri, r.als_log))
     print("%d/%d passed" % (sum(res), len(res))); return 0 if all(res) else 1
 sys.exit(main())

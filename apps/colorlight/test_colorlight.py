@@ -33,9 +33,13 @@ class Rig(_Rig):
         self.e.w32(HAL_TABLE + 0xc, fn | 1)
         self.e.hook(0x2c0ea3c8, self._kv_read); self.e.hook(0x2c0ea438, self._kv_write)
         self.e.hook(0x2c279310, self._point)                                   # lv_indev_get_point: the finger at (128, self.y)
+        self.als_run = 0; self.als_log = []                                    # adaptive brightness: the sensor timer's running flag, stop / start calls
+        self.e.hook(0x2c14de74, lambda em: self.als_run)
+        self.e.hook(0x2c14deac, lambda em: (self.als_log.append("stop"), setattr(self, "als_run", 0)) and 0)
+        self.e.hook(0x2c14df80, lambda em: (self.als_log.append("start"), setattr(self, "als_run", 1)) and 0)
     def _so_set(self, em): self.so = em.arg(0); self.so_log.append(em.arg(0)); return 0
     def _kv_read(self, em):
-        rec = bytearray(28); struct.pack_into("<I", rec, 8, USER_BRI); self.e.write(em.arg(1), bytes(rec)); return 0
+        rec = bytearray(28); rec[0] = 2 if getattr(self, "adaptive", 0) else 0; struct.pack_into("<I", rec, 8, USER_BRI); self.e.write(em.arg(1), bytes(rec)); return 0   # bit 1: Adaptive brightness
     def _kv_write(self, em): self.kvw.append((em.arg(0), bytes(self.e.read(em.arg(1), em.arg(2))))); return 0
     def _point(self, em): self.e.w32(em.arg(1), 128); self.e.w32(em.arg(1) + 4, self.y); return 0
     def drag(self, o, ys):
@@ -147,6 +151,21 @@ def main():
         ok("a damaged or old save file is ignored (White, full brightness)", r.text(name) == "White" and r.hal[-1] == 255, (bad, r.text(name), r.hal[-1:])); r.gesture(2)
     open_app(); st = r.app_state(); r.freed.clear(); r.hal.clear(); e.call(A["obj_del"], scr)
     ok("deleting the window with the app open frees its state and restores the brightness", st in r.freed and r.hal == [USER_BRI], ([hex(x) for x in r.freed], r.hal))
+    ok("adaptive brightness off (the cases above): the sensor timer is never stopped or started", not r.als_log, r.als_log)
+
+    # Adaptive brightness on: the light-sensor timer (stop/start/running replaced by recorders) must be stopped on opening, before our level, and started again on closing.
+    r = Rig(); e = r.e; r.files["/user/hub/a00.f3x"] = open(F3X, "rb").read(); scr = r.create()   # a fresh hub: the window above was deleted
+    r.adaptive = 1; r.als_run = 1
+    root, light, ov, name, hint, rings, close = open_app()
+    ok("adaptive on: opening stops the sensor timer once, then sets our level", r.als_log == ["stop"] and r.hal and r.hal[-1] == 255, (r.als_log, r.hal))
+    r.als_log.clear(); r.hal.clear(); r.tick += 80; r.timer_cb()
+    ok("... nothing more while it stays stopped", r.als_log == [] and r.hal == [], (r.als_log, r.hal))
+    r.als_run = 1; r.tick += 80; r.timer_cb()
+    ok("... restarted behind our back (a wake): the timer stops it again and puts our level back", r.als_log == ["stop"] and r.hal == [255], (r.als_log, r.hal))
+    r.als_log.clear(); r.hal.clear(); r.gesture(2)
+    ok("... closing: the user's brightness, then the sensor timer started again", r.hal == [USER_BRI] and r.als_log == ["start"] and r.als_run == 1, (r.hal, r.als_log))
+    r.als_run = 0; r.als_log.clear(); open_app(); r.gesture(2)
+    ok("adaptive on but its timer was not running: stopped (as the stock Flashlight does) and not started on closing", r.als_log == ["stop"], r.als_log)
     print("%d/%d passed" % (sum(res), len(res))); return 0 if all(res) else 1
 
 
