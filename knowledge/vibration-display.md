@@ -61,6 +61,14 @@ window handler (0x2c1f0b94) does this, and Color Light and Strobe now do the sam
 | while open | if it runs again (a screen-on path starts it, 0x2c14b9c6), stop it again and re-apply your level |
 | closing (message 1) | `flashlight_brightness_restore`, then `adaptive_brightness_start 0x2c14df80` if the setting is still on and it ran on opening |
 
+**Stopping the sensor is not enough.** The window manager's tick on every GUI-task loop runs `brightness_glide_tick 0x2c1427d8`, which moves the display a step (diff / 30 + 1)
+towards the sensor's level, or, with the sensor stopped, towards the saved setting (KV 0x110 +8). It skips only the stock Flashlight's window (id 0x23). So a level set with
+`flashlight_brightness_apply` alone drifts back to the user's setting within a second or two outside the Flashlight (watch report 2026-12-17, "it still adjusts a little";
+emulator run of the real code: 255 with the setting at 130 goes 250, 245, 241, ...). What Color Light and Strobe do now [EMU; watch test pending]: on opening read
+`kv_display_brightness_get 0x2c0e4570` (before the sensor stop), set their level with `kv_display_brightness_set 0x2c0e44c4` (the setting and the display, so the glide's target
+is theirs; only when the level changes, a KV write per step), and in destroy `kv_display_brightness_set(found value)`. A watch reset while such an app is open leaves its level as
+the setting.
+
 `adaptive_brightness_stop` writes the brightness of its stored level with `kv_display_brightness_set` (KV 0x110 +8) when it stops a running timer: the stock Flashlight causes the same write.
 
 ## Display facts

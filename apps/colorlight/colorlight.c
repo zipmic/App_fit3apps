@@ -10,19 +10,20 @@
  * - Swipe right (back) leaves the app, like every app of the hub.
  * The colour and the brightness are kept in /user/colorlight.sav, written 3 s after the last change and when the app closes.
  *
- * Brightness works as in the stock Flashlight: flashlight_brightness_apply changes the display only, and destroy calls flashlight_brightness_restore, the Flashlight's own exit
- * path, which puts back the user's saved brightness (knowledge/functions.csv, knowledge/vibration-display.md). The user's setting is never changed.
- * Adaptive brightness: when it is on, its light-sensor timer sets the brightness from the room light twice a second, which overrode ours (watch report 2026-12-17: the light got
- * dimmer). As the stock Flashlight does while it is shown: remember whether it ran, stop it on opening (adaptive_brightness_stop) and start it again on closing. If the firmware
- * starts it again while we are open (a wake), the timer stops it again and re-applies our level. */
+ * Brightness (knowledge/vibration-display.md, "Adaptive brightness overrides an app's level"): the GUI task's window-manager tick runs a brightness glide (0x2c1427d8) on every
+ * loop that moves the display towards the saved brightness setting (or the light sensor's level while adaptive brightness runs); only the stock Flashlight's window is skipped.
+ * Setting the display alone therefore drifts back (watch report 2026-12-17). So while the app is open our level is the saved setting (kv_display_brightness_set, which also sets
+ * the display), and destroy puts the value found on opening back. A watch reset while the app is open would leave our level as the setting.
+ * Adaptive brightness: as the stock Flashlight does while it is shown, remember whether its sensor timer ran, stop it on opening and start it again on closing; if the firmware
+ * starts it again while we are open (a wake), the timer stops it again. */
 #include "ui.h"
 
 /* knowledge/functions.csv 0x2c224d60 / 0x2c224d6c: wm+0xe7, non-zero = the window manager never turns the screen off by timeout. Always put the old value back in destroy. */
 #define wm_set_screen_off_disabled(v) F(0x2c224d60, void, (u32))(v)
 #define wm_get_screen_off_disabled() F(0x2c224d6c, u32, (void))()
 /* knowledge/functions.csv 0x2c1f0454 / 0x2c1f0446: the stock Flashlight's brightness helpers (own disassembly, tier DISASM) */
-#define fl_bri_apply(v) F(0x2c1f0454, u32, (u32))(v)
-#define fl_bri_restore() F(0x2c1f0446, void, (void))()
+#define kv_display_brightness_get() F(0x2c0e4570, u32, (void))()   /* knowledge/functions.csv: KV 0x110 field +8 */
+#define kv_display_brightness_set(v) F(0x2c0e44c4, void, (u32))(v) /* writes KV 0x110 +8, then the display; destroy puts the old value back */
 /* knowledge/functions.csv 0x2c0e4150 / 0x2c14de74 / 0x2c14deac / 0x2c14df80: the adaptive-brightness setting and its sensor timer, as the stock Flashlight uses them (DISASM) */
 #define kv_adaptive_brightness_get() F(0x2c0e4150, u32, (void))()
 #define adaptive_brightness_running() F(0x2c14de74, u32, (void))()
@@ -51,6 +52,7 @@
 typedef struct { u32 magic; u32 idx; u32 bri; } ClFile;
 typedef struct {
     u32 idx, bri, name_t, dirty_t, touch_t, so_prev;              /* so_prev: the screen-off flag found on opening */
+    u32 kv_orig, kv_now;                                           /* the saved brightness found on opening; the value we set */
     i32 y0, ystart;                                                /* drag anchor and start */
     u8 dirty, name_on, overlay, longpress;
     u8 dragged, hue, awake, als;                                   /* als: adaptive brightness was running on opening (start it again on closing) */                                   /* awake: screen-off is disabled by us now */                                       /* hue: rainbow position 0..191 */
@@ -113,7 +115,10 @@ static void cl_select(Cl *s, u32 idx) {
     cl_paint(s); cl_show(s, CL_NAME[s->idx], 0); cl_mark(s);
 }
 /* level 1..10 -> the value the stock helper maps back to that level (30, 55, .., 255) */
-static void cl_bri_apply(Cl *s) { fl_bri_apply(30u + 25u * (s->bri - 1u)); }
+static void cl_bri_apply(Cl *s) {                                 /* the stock Flashlight's 10 levels: 30 + 25 * (n - 1) */
+    u32 v = 30u + 25u * (s->bri - 1u);
+    if (v != s->kv_now) { s->kv_now = v; kv_display_brightness_set(v); }
+}
 static void cl_bar_fill(Cl *s) {                                   /* filled from the bottom */
     i32 h = (i32)(CL_BAR_H * s->bri / CL_BRI_MAX);
     lv_obj_set_size(s->bar_fill, CL_BAR_W, h); lv_obj_set_pos(s->bar_fill, 0, CL_BAR_H - h);
@@ -167,7 +172,7 @@ static void cl_ov_ev(lv_event_t *e) {
 
 static void cl_tick(lv_timer_t *t) {
     Cl *s = (Cl *)timer_user_data(t); u32 now = lv_tick_get();
-    if (s->als && adaptive_brightness_running()) { adaptive_brightness_stop(); cl_bri_apply(s); }   /* restarted behind our back (a wake): ours again */
+    if (s->als && adaptive_brightness_running()) { adaptive_brightness_stop(); s->kv_now = 0; cl_bri_apply(s); }   /* restarted behind our back (a wake): ours again */
     if (s->awake && now - s->touch_t > CL_AWAKE_MS) cl_awake(s, 0);   /* 10 min untouched: let the watch sleep (battery); the next touch turns it back on */
     if (s->idx == CL_RAINBOW) { s->hue = (u8)(s->hue >= 190 ? 0 : s->hue + 2); if (!s->overlay) cl_paint(s); }
     if (s->name_on && now - s->name_t > CL_NAME_MS) { s->name_on = 0; lv_obj_add_flag(s->l_name, FL_HIDDEN); lv_obj_add_flag(s->bar, FL_HIDDEN); }
@@ -201,6 +206,7 @@ static void *cl_create(lv_obj_t *root) {
     lv_obj_add_flag(s->ov, FL_HIDDEN);
 
     cl_paint(s); cl_show(s, CL_NAME[s->idx], 0);
+    s->kv_orig = kv_display_brightness_get();                     /* before the adaptive stop, which may write the setting */
     if (kv_adaptive_brightness_get()) { s->als = (u8)(adaptive_brightness_running() != 0); adaptive_brightness_stop(); }   /* as the stock Flashlight on showing */
     cl_bri_apply(s);
     s->so_prev = wm_get_screen_off_disabled(); cl_awake(s, 1);
@@ -212,7 +218,7 @@ static void cl_destroy(void *st) {                                 /* widgets ar
     Cl *s = (Cl *)st;
     if (s->timer) { lv_timer_del(s->timer); s->timer = 0; }
     wm_set_screen_off_disabled(s->so_prev);                        /* the screen-off behaviour as we found it */
-    fl_bri_restore();                                              /* the user's saved brightness, as the stock Flashlight does on exit */
+    kv_display_brightness_set(s->kv_orig);                         /* the user's saved brightness as found */
     if (s->als && kv_adaptive_brightness_get()) adaptive_brightness_start();   /* and adaptive brightness back on, as it does on hiding */
     cl_flush(s); app_free(s);
 }

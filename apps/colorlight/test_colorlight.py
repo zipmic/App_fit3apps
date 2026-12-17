@@ -28,9 +28,11 @@ class Rig(_Rig):
     def __init__(self):
         super().__init__(IMG); self.so = 0; self.so_log = []
         self.e.hook(0x2c224d60, self._so_set); self.e.hook(0x2c224d6c, lambda em: self.so)   # wm_set/get_screen_off_disabled
-        self.hal = []; self.kvw = []; self.y = 200
-        fn = self.e.alloc(8); self.e.write_code(fn, b"\x70\x47\x70\x47"); self.e.hook(fn, lambda em: self.hal.append(em.arg(0)) or 0)   # bx lr, recorded
+        self.hal = []; self.kvw = []; self.y = 200; self.kvbri = USER_BRI; self.hal_cur = 255
+        fn = self.e.alloc(8); self.e.write_code(fn, b"\x70\x47\x70\x47"); self.e.hook(fn, lambda em: (self.hal.append(em.arg(0)), setattr(self, "hal_cur", em.arg(0))) and 0)   # bx lr, recorded
         self.e.w32(HAL_TABLE + 0xc, fn | 1)
+        fg = self.e.alloc(8); self.e.write_code(fg, b"\x70\x47\x70\x47"); self.e.hook(fg, lambda em: self.hal_cur)   # HAL +0x10: the display's brightness now
+        self.e.w32(HAL_TABLE + 0x10, fg | 1)
         self.e.hook(0x2c0ea3c8, self._kv_read); self.e.hook(0x2c0ea438, self._kv_write)
         self.e.hook(0x2c279310, self._point)                                   # lv_indev_get_point: the finger at (128, self.y)
         self.als_run = 0; self.als_log = []                                    # adaptive brightness: the sensor timer's running flag, stop / start calls
@@ -39,8 +41,14 @@ class Rig(_Rig):
         self.e.hook(0x2c14df80, lambda em: (self.als_log.append("start"), setattr(self, "als_run", 1)) and 0)
     def _so_set(self, em): self.so = em.arg(0); self.so_log.append(em.arg(0)); return 0
     def _kv_read(self, em):
-        rec = bytearray(28); rec[0] = 2 if getattr(self, "adaptive", 0) else 0; struct.pack_into("<I", rec, 8, USER_BRI); self.e.write(em.arg(1), bytes(rec)); return 0   # bit 1: Adaptive brightness
-    def _kv_write(self, em): self.kvw.append((em.arg(0), bytes(self.e.read(em.arg(1), em.arg(2))))); return 0
+        rec = bytearray(28); rec[0] = 2 if getattr(self, "adaptive", 0) else 0; struct.pack_into("<I", rec, 8, self.kvbri); self.e.write(em.arg(1), bytes(rec)); return 0   # bit 1: Adaptive brightness
+    def _kv_write(self, em):
+        b = bytes(self.e.read(em.arg(1), em.arg(2))); self.kvw.append((em.arg(0), b))
+        if em.arg(0) == 0x110: self.kvbri = struct.unpack_from("<I", b, 8)[0]                # the settings store keeps it: the firmware's glide reads it back
+        return 0
+    def kvb(self): return [struct.unpack_from("<I", b, 8)[0] for k, b in self.kvw if k == 0x110]
+    def glide(self, n):                                                         # the GUI task's brightness glide (0x2c1427d8), the real firmware code
+        for _ in range(n): self.e.call(0x2c1427d8)
     def _point(self, em): self.e.w32(em.arg(1), 128); self.e.w32(em.arg(1) + 4, self.y); return 0
     def drag(self, o, ys):
         self.y = ys[0]; self.ev(o, PRESSED)
@@ -59,6 +67,7 @@ def main():
     res = []; ok = lambda name, cond, obs="": (res.append(bool(cond)), print("%s %s %s" % ("PASS" if cond else "FAIL", name, "" if cond else obs)))
     r = Rig(); e = r.e; r.files["/user/hub/a00.f3x"] = open(F3X, "rb").read()
     scr = r.create(); rows = r.children(r.list)
+    r.glide(1); ok("control: the glide moves a display at 255 towards the saved 130 (one step: 250)", r.hal == [250], r.hal); r.hal.clear(); r.hal_cur = 255
     ok("the hub lists the installed app", [r.alltext(x) for x in rows] == [["Counter"], ["Color Light"]], [r.alltext(x) for x in rows])
 
     def open_app():
@@ -71,7 +80,9 @@ def main():
     ok("first open: White, with the hint", r.text(name) == "White" and not r.hidden(name) and not r.hidden(hint), (r.text(name), r.text(hint)))
     ok("the palette has 16 swatches, RGB and Close", len(rings) == 16 and "RGB" in r.alltext(ov) and "Close" in r.alltext(close), r.alltext(ov))
     ok("opening switches the screen-off check off (flag 1), having read the old value 0", r.so == 1 and r.so_log == [1], r.so_log)
-    ok("first open: full brightness through the stock helper (one HAL call with 255), the setting untouched", r.hal == [255] and not r.kvw, (r.hal, r.kvw))
+    ok("first open: full brightness (one HAL call with 255), held as the saved setting while open (KV 255)", r.hal == [255] and r.kvb() == [255], (r.hal, r.kvw))
+    r.hal.clear(); r.glide(20)
+    ok("... the firmware's brightness glide leaves it alone (it moves the display towards the saved setting, now ours)", r.hal == [], r.hal)
 
     r.calls.clear(); r.ev(light, PRESSED); r.click(light)
     ok("a tap gives the next colour, a short buzz, and hides the hint", r.text(name) == "Warm white" and ("motor", 1, 1) in r.calls and r.hidden(hint), (r.text(name), r.calls))
@@ -106,9 +117,10 @@ def main():
 
     # brightness: drag on the light, 28 px a step (y grows downwards: finger down = darker), 10 levels 30..255; the release after a drag is not a tap
     bar = [k for k in r.children(light) if r.children(k) and not r.labels(k)][0]
-    r.hal.clear(); r.calls.clear(); r.drag(light, [200, 215, 230, 256])
+    r.hal.clear(); r.kvw.clear(); r.calls.clear(); r.drag(light, [200, 215, 230, 256])
     ok("a drag down of 56 px: two steps darker (HAL 230, 205), 'Brightness' and the bar show", r.hal == [230, 205] and r.text(name) == "Brightness" and not r.hidden(name) and not r.hidden(bar), (r.hal, r.text(name), r.hidden(bar)))
-    ok("... the release after the drag is not a tap (no colour change, no buzz), the setting is untouched", r.text(name) == "Brightness" and not any(c[0] == "motor" for c in r.calls) and not r.kvw, (r.text(name), r.calls))
+    ok("... the release after the drag is not a tap (no colour change, no buzz); the setting follows the steps (KV 230, 205)", r.text(name) == "Brightness" and not any(c[0] == "motor" for c in r.calls) and r.kvb() == [230, 205], (r.text(name), r.calls, r.kvb()))
+    r.hal.clear(); r.glide(20); ok("... and the glide keeps it at 205", r.hal == [] and r.hal_cur == 205, r.hal)
     def area(o):
         e.call(0x2c278d2c, root); return struct.unpack("<4i", bytes(e.read(o + 0x14, 16)))   # lv_obj_update_layout, then coords x1, y1, x2, y2
     fill = r.children(bar)[0]; bx1, by1, bx2, by2 = area(bar); fx1, fy1, fx2, fy2 = area(fill)
@@ -142,7 +154,7 @@ def main():
     ok("back with the palette closed leaves the app: state freed", r.root() is None and r.app_state() == 0 and st in r.freed, [hex(x) for x in r.freed])
     ok("destroy flushed the unsaved choice once (Night red = 14, brightness 6)", len(r.writes) == nw + 1 and r.files.get(SAV) == struct.pack("<III", MAGIC, 14, 6), r.files.get(SAV))
     rec = bytearray(28); struct.pack_into("<I", rec, 8, USER_BRI)
-    ok("destroy put back the user's brightness: the stock restore wrote KV 0x110 unchanged and set the display to it", r.kvw == [(0x110, bytes(rec))] and r.hal == [USER_BRI], (r.kvw, r.hal))
+    ok("destroy put back the user's brightness: KV 0x110 written once with the value found (130), display set to it", r.kvw == [(0x110, bytes(rec))] and r.hal == [USER_BRI] and r.kvbri == USER_BRI, (r.kvw, r.hal))
     root, light, ov, name, hint, rings, close = open_app()
     ok("reopened, it restores Night red and brightness 6 (HAL 155)", r.text(name) == "Night red" and r.hal[-1] == 155, (r.text(name), r.hal))
     r.gesture(2)

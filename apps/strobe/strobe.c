@@ -4,7 +4,8 @@
  * - Tap: start / stop. Drag up / down: speed, 1..10 flashes a second (capped at 10 on purpose: flashing around 15-25 Hz is the range most likely to trigger photosensitive seizures).
  * - Hold: next colour (White, Red, Blue, Green, Police = red and blue in turn).
  * - Each flash is a quarter of the period (at least 30 ms), the rest is black. The phase comes from lv_tick_get differences, not from counting timer calls.
- * - Full brightness through the stock Flashlight's helper while the app is open; destroy puts the user's brightness back (flashlight_brightness_restore), as Color Light does.
+ * - Full brightness while the app is open, held as the saved brightness setting (the firmware's brightness glide moves the display back towards the setting otherwise,
+ *   knowledge/vibration-display.md); destroy puts the value found on opening back, as Color Light does.
  * - The screen-off check is switched off (wm_set_screen_off_disabled) only while it flashes, and given back as found when it stops and on closing; stopped, the watch
  *   sleeps as usual. After 10 minutes without a touch it stops by itself (battery, and a strobe left running in a pocket).
  * - Adaptive brightness (light sensor) is stopped while the app is open and started again on closing, as the stock Flashlight does (see apps/colorlight/colorlight.c).
@@ -13,8 +14,8 @@
 
 #define wm_set_screen_off_disabled(v) F(0x2c224d60, void, (u32))(v) /* knowledge/functions.csv: wm+0xe7; always put the old value back */
 #define wm_get_screen_off_disabled() F(0x2c224d6c, u32, (void))()
-#define fl_bri_apply(v) F(0x2c1f0454, u32, (u32))(v)              /* knowledge/functions.csv: HW (Color Light) */
-#define fl_bri_restore() F(0x2c1f0446, void, (void))()
+#define kv_display_brightness_get() F(0x2c0e4570, u32, (void))()   /* knowledge/functions.csv: KV 0x110 field +8 */
+#define kv_display_brightness_set(v) F(0x2c0e44c4, void, (u32))(v) /* writes KV 0x110 +8, then the display */
 #define kv_adaptive_brightness_get() F(0x2c0e4150, u32, (void))()  /* knowledge/functions.csv: DISASM, the stock Flashlight's pattern */
 #define adaptive_brightness_running() F(0x2c14de74, u32, (void))()
 #define adaptive_brightness_stop() F(0x2c14deac, u32, (void))()
@@ -33,7 +34,7 @@
 
 typedef struct { u32 magic, hz, col; } SbFile;
 typedef struct {
-    u32 hz, col, t0, touch_t, info_t, dirty_t, flashes, so_prev;
+    u32 hz, col, t0, touch_t, info_t, dirty_t, flashes, so_prev, kv_orig;
     i32 y0, ystart;
     u8 running, lit, longpress, dragged, info_on, dirty, als, pad;
     lv_obj_t *light, *l_title, *l_info, *l_hint, *l_warn;
@@ -88,7 +89,7 @@ static void sb_ev(lv_event_t *e) {
 }
 static void sb_tick(lv_timer_t *t) {
     Sb *s = (Sb *)timer_user_data(t); u32 now = lv_tick_get();
-    if (s->als && adaptive_brightness_running()) { adaptive_brightness_stop(); fl_bri_apply(255); }
+    if (s->als && adaptive_brightness_running()) { adaptive_brightness_stop(); kv_display_brightness_set(255); }
     if (s->running) {
         u32 period = 1000u / s->hz, on = period / 4u; if (on < 30u) on = 30u;
         sb_set_lit(s, (now - s->t0) % period < on);
@@ -109,8 +110,9 @@ static void *sb_create(lv_obj_t *root) {
     s->l_warn = mk_text(s->light, 8, 330, SCREEN_W - 16, FT_SMALL, C_WARN, ALIGN_CENTER, "Flashing light: not for\nphotosensitive people");
     sb_info(s); s->info_on = 0;                                   /* stays while stopped */
     s->so_prev = wm_get_screen_off_disabled();
+    s->kv_orig = kv_display_brightness_get();
     if (kv_adaptive_brightness_get()) { s->als = (u8)(adaptive_brightness_running() != 0); adaptive_brightness_stop(); }
-    fl_bri_apply(255);
+    kv_display_brightness_set(255);
     s->timer = lv_timer_create(sb_tick, 10, s);
     return s;
 }
@@ -119,7 +121,7 @@ static void sb_destroy(void *st) {
     Sb *s = (Sb *)st;
     if (s->timer) { lv_timer_del(s->timer); s->timer = 0; }
     if (s->running) wm_set_screen_off_disabled(s->so_prev);
-    fl_bri_restore();
+    kv_display_brightness_set(s->kv_orig);
     if (s->als && kv_adaptive_brightness_get()) adaptive_brightness_start();
     sb_flush(s); app_free(s);
 }

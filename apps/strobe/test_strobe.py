@@ -14,8 +14,9 @@ class Rig(_Rig):
         super().__init__(IMG); self.so = 0; self.so_log = []; self.bri = []; self.y = 200; self.lit = []
         self.e.hook(0x2c224d60, lambda em: (setattr(self, "so", em.arg(0)), self.so_log.append(em.arg(0))) and 0)
         self.e.hook(0x2c224d6c, lambda em: self.so)
-        self.e.hook(0x2c1f0454, lambda em: self.bri.append(em.arg(0)) or em.arg(0))
-        self.e.hook(0x2c1f0446, lambda em: self.bri.append("restore") or 0)
+        self.kv = 130                                                          # the user's saved brightness (KV 0x110 +8): get / set replaced by a recorder
+        self.e.hook(0x2c0e4570, lambda em: self.kv)
+        self.e.hook(0x2c0e44c4, lambda em: (self.bri.append(em.arg(0)), setattr(self, "kv", em.arg(0))) and 0)
         self.e.hook(0x2c279310, lambda em: (self.e.w32(em.arg(1), 128), self.e.w32(em.arg(1) + 4, self.y)) and 0)
         self.adaptive = 0; self.als_run = 0; self.als_log = []                    # adaptive brightness: the setting, the sensor timer's flag, stop / start calls
         self.e.hook(0x2c0e4150, lambda em: self.adaptive)
@@ -66,7 +67,7 @@ def main():
     tap(); r.run(100); r.so_log.clear()
     st = r.app_state(); code = max(a for a, n in r.sizes.items() if n >= 1800 and a != st); r.freed.clear(); r.bri.clear(); r.gesture(2)
     ok("closing while flashing gives screen-off back (0)", r.so_log == [0] and r.so == 0, r.so_log)
-    ok("back: destroy restored the user's brightness, freed state and code, saved 10 Hz Police", r.bri == ["restore"] and st in r.freed and code in r.freed and r.files.get("/user/strobe.sav") == struct.pack("<III", 0x31425453, 10, 4), (r.bri, r.files.get("/user/strobe.sav")))
+    ok("back: destroy restored the user's brightness, freed state and code, saved 10 Hz Police", r.bri == [130] and r.kv == 130 and st in r.freed and code in r.freed and r.files.get("/user/strobe.sav") == struct.pack("<III", 0x31425453, 10, 4), (r.bri, r.files.get("/user/strobe.sav")))
     e.write(code, b"\xff\xde" * (r.sizes[code] // 2))
     try: r.tick += 5000; e.call(0x2c28a46c); f = None
     except Exception as x: f = x
@@ -78,6 +79,6 @@ def main():
     r.als_run = 1; r.run(20)
     ok("... restarted behind our back: stopped again, full brightness again", r.als_log == ["stop", "stop"] and r.bri == [255, 255], (r.als_log, r.bri))
     r.bri.clear(); r.gesture(2)
-    ok("... closing: the user's brightness, then the sensor timer started again", r.bri == ["restore"] and r.als_log[-1] == "start" and r.als_run == 1, (r.bri, r.als_log))
+    ok("... closing: the user's brightness, then the sensor timer started again", r.bri == [130] and r.kv == 130 and r.als_log[-1] == "start" and r.als_run == 1, (r.bri, r.als_log))
     print("%d/%d passed" % (sum(res), len(res))); return 0 if all(res) else 1
 sys.exit(main())
